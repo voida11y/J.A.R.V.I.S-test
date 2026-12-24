@@ -1,0 +1,2183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J.A.R.V.I.S. voice assistant</title>
+<meta name="description" content="A voice assistant in your browser: talk to it, show it objects through your camera, ask for weather, math, timers and notes. Optional AI answers with your own key.">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'; form-action 'none'">
+
+<style>
+  :root {
+    --cyan: #00e5ff;
+    --gold: #ffbe0b;
+    --bg: #020810;
+    --panel: #041222;
+    --danger: #ff5d5d;
+    --ok: #3ddc84;
+  }
+  * { box-sizing: border-box; }
+
+  body {
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(rgba(0, 229, 255, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0, 229, 255, 0.05) 1px, transparent 1px),
+      radial-gradient(circle at center, #061c2e 0%, #020810 75%);
+    background-size: 40px 40px, 40px 40px, 100% 100%;
+    color: var(--cyan);
+    font-family: "Courier New", Consolas, monospace;
+    text-align: center;
+    margin: 0;
+    padding: 22px 20px 40px;
+    min-height: 100vh;
+  }
+
+  .corner-btns { position: fixed; top: 16px; right: 18px; z-index: 50; display: flex; gap: 8px; }
+  .corner-btn {
+    background: rgba(0, 229, 255, 0.12); color: var(--cyan); border: 1px solid var(--cyan);
+    border-left: 4px solid var(--gold); border-radius: 4px; padding: 9px 14px; font-family: inherit;
+    font-size: 0.9em; font-weight: bold; letter-spacing: 1px; cursor: pointer; transition: 0.2s;
+  }
+  .corner-btn:hover { background: var(--cyan); color: var(--bg); }
+
+  /* ---------- HUD core ---------- */
+  .hud-core {
+    position: relative; width: 205px; height: 205px; margin: 36px auto 34px auto;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #ringViz {
+    position: absolute; left: 50%; top: 50%; width: 320px; height: 320px;
+    transform: translate(-50%, -50%); pointer-events: none; z-index: 0;
+  }
+  .ring-outer {
+    position: absolute; width: 195px; height: 195px; border-radius: 50%;
+    border: 4px solid transparent; border-top: 4px solid var(--cyan); border-bottom: 4px solid var(--cyan);
+    border-left: 4px solid rgba(0, 229, 255, 0.25); border-right: 4px solid rgba(0, 229, 255, 0.25);
+    will-change: transform; animation: spinRight 14s linear infinite; transition: border-color 0.2s;
+  }
+  .ring-gold {
+    position: absolute; width: 156px; height: 156px; border-radius: 50%;
+    border: 3px dashed rgba(0, 229, 255, 0.45); border-left: 4px solid var(--gold);
+    will-change: transform; animation: spinLeft 9s linear infinite;
+  }
+  .ring-inner {
+    position: absolute; width: 122px; height: 122px; border-radius: 50%; border: 2px solid var(--cyan);
+    background: radial-gradient(circle, rgba(0, 229, 255, 0.16) 0%, rgba(2, 8, 16, 0.85) 75%);
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .hud-title {
+    position: relative; z-index: 2; font-size: 1.15em; font-weight: bold; letter-spacing: 3px;
+    color: #fff; text-shadow: 0 0 10px var(--cyan);
+  }
+  .hud-core.listening .ring-outer { animation-duration: 7s; }
+  .hud-core.speaking .ring-outer { border-top-color: var(--gold); border-bottom-color: var(--gold); animation-duration: 3s; }
+  .hud-core.speaking .ring-inner { border-color: var(--gold); animation: pulse 0.9s ease-in-out infinite; }
+  .hud-core.clap-flash .ring-outer { border-top-color: var(--gold); border-bottom-color: var(--gold); }
+  .hud-core.clap-flash .ring-inner { border-color: var(--gold); box-shadow: 0 0 28px var(--gold); }
+  .hud-core.muted .ring-outer { animation-play-state: paused; border-top-color: var(--danger); border-bottom-color: var(--danger); }
+  @keyframes spinRight { 100% { transform: rotate(360deg); } }
+  @keyframes spinLeft { 100% { transform: rotate(-360deg); } }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 6px rgba(255, 190, 11, 0.3); } 50% { box-shadow: 0 0 26px rgba(255, 190, 11, 0.85); } }
+  @media (prefers-reduced-motion: reduce) { .ring-outer, .ring-gold, .ring-inner { animation: none !important; } }
+
+  /* ---------- reply, readouts, chips ---------- */
+  #reply {
+    background: rgba(0, 229, 255, 0.06); border: 1px solid rgba(0, 229, 255, 0.6); border-left: 4px solid var(--gold);
+    border-radius: 6px; padding: 13px 22px; max-width: 680px; margin: 0 auto 6px auto; font-size: 1.02em; min-height: 3em;
+  }
+  #reply a {
+    display: inline-block; margin-top: 8px; color: var(--bg); background: var(--gold); text-decoration: none;
+    font-weight: bold; padding: 6px 14px; border-radius: 4px;
+  }
+  #reply a:hover { background: #fff; }
+  #heard { min-height: 1.3em; font-size: 0.82em; color: rgba(0, 229, 255, 0.55); margin-bottom: 8px; }
+
+  .readouts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 720px; margin: 0 auto 10px; }
+  .ro {
+    min-width: 150px; padding: 6px 12px; border: 1px solid rgba(0, 229, 255, 0.35); border-top: 2px solid var(--gold);
+    background: rgba(0, 229, 255, 0.05); border-radius: 4px; text-align: left;
+  }
+  .ro small { display: block; font-size: 0.62em; letter-spacing: 2px; color: rgba(0, 229, 255, 0.6); }
+  .ro b { font-size: 1.05em; color: #fff; font-weight: normal; }
+
+  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 0 auto 10px; max-width: 760px; }
+  .chip { padding: 3px 10px; border-radius: 12px; font-size: 0.72em; font-weight: bold; letter-spacing: 1px; border: 1px solid rgba(0, 229, 255, 0.4); color: rgba(0, 229, 255, 0.6); }
+  .chip.on { border-color: var(--gold); color: var(--gold); background: rgba(255, 190, 11, 0.12); }
+  .chip.ok { border-color: var(--ok); color: var(--ok); }
+  .chip.bad { border-color: var(--danger); color: var(--danger); }
+  .meter { width: 220px; height: 6px; margin: 0 auto 14px; border: 1px solid rgba(0, 229, 255, 0.4); border-radius: 3px; overflow: hidden; }
+  .meter > div { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--gold)); transition: width 0.05s linear; }
+
+  /* ---------- scanner ---------- */
+  .scanner-box {
+    display: none; position: relative; width: 480px; max-width: 94vw; aspect-ratio: 4 / 3; margin: 0 auto 16px auto;
+    border: 2px solid var(--cyan); border-radius: 8px; overflow: hidden; background: #01050a;
+  }
+  #webcam, #hudCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #webcam { transform: scaleX(-1); object-fit: fill; }
+  #objectBadge {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10; background: rgba(2, 8, 16, 0.88);
+    border: 1px solid var(--gold); color: var(--gold); padding: 4px 12px; border-radius: 4px; font-size: 0.85em;
+    font-weight: bold; letter-spacing: 1px; white-space: nowrap;
+  }
+
+  /* ---------- controls ---------- */
+  .controls { margin-top: 6px; }
+  input[type="text"] {
+    background: rgba(5, 19, 36, 0.9); color: var(--cyan); border: 1px solid var(--cyan); border-radius: 4px;
+    padding: 10px 14px; width: 260px; max-width: 70vw; font-family: inherit; font-size: 0.95em; outline: none;
+  }
+  input[type="text"]::placeholder { color: rgba(0, 229, 255, 0.45); }
+  .controls button {
+    background: rgba(0, 229, 255, 0.1); color: var(--cyan); border: 1px solid var(--cyan); border-radius: 4px;
+    padding: 10px 13px; margin: 4px 2px; font-family: inherit; font-size: 0.9em; cursor: pointer; transition: 0.2s;
+  }
+  .controls button:hover { background: var(--cyan); color: var(--bg); font-weight: bold; }
+  .controls button.active { border-color: var(--gold); color: var(--gold); }
+
+  #timers { max-width: 680px; margin: 14px auto 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .pill { border: 1px solid var(--gold); color: var(--gold); background: rgba(255, 190, 11, 0.1); padding: 5px 12px; border-radius: 4px; font-size: 0.85em; font-weight: bold; }
+  .pill.rem { border-style: dashed; }
+
+  details.log { max-width: 680px; margin: 14px auto 0; text-align: left; }
+  details.log summary { cursor: pointer; font-size: 0.85em; letter-spacing: 2px; color: rgba(0, 229, 255, 0.75); text-align: center; }
+  .list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 200px; overflow-y: auto; font-size: 0.8em; border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 6px; }
+  .list li { padding: 5px 10px; border-bottom: 1px solid rgba(0, 229, 255, 0.12); line-height: 1.4; }
+  .list .who { color: var(--gold); }
+  .list .ignored { color: rgba(0, 229, 255, 0.4); }
+
+  /* ---------- modals ---------- */
+  .modal { position: fixed; inset: 0; background: rgba(2, 8, 16, 0.9); display: none; align-items: center; justify-content: center; z-index: 100; padding: 12px; }
+  .card { background: var(--panel); border: 2px solid var(--cyan); border-top: 5px solid var(--gold); border-radius: 10px; max-width: 600px; width: 100%; max-height: 92vh; overflow-y: auto; padding: 22px 26px; text-align: left; }
+  .card h2 { margin-top: 0; color: #fff; letter-spacing: 3px; text-align: center; }
+  .step { background: rgba(0, 229, 255, 0.06); border-left: 3px solid var(--cyan); padding: 9px 14px; margin: 9px 0; font-size: 0.88em; line-height: 1.5; }
+  .step strong { color: var(--gold); }
+  .card-footer { text-align: center; margin-top: 16px; }
+  .btn-solid { background: var(--cyan); color: var(--bg); border: none; border-radius: 4px; font-family: inherit; font-weight: bold; padding: 10px 22px; font-size: 1em; cursor: pointer; margin: 2px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 11px 0; font-size: 0.9em; }
+  .row label { flex: 0 0 40%; color: #fff; }
+  .row select, .row input[type="range"], .row input[type="text"], .row input[type="password"] { flex: 1; min-width: 0; max-width: 100%; width: auto; background: rgba(5, 19, 36, 0.9); color: var(--cyan); border: 1px solid var(--cyan); border-radius: 4px; padding: 6px; font-family: inherit; }
+  .row input[type="range"] { padding: 0; accent-color: var(--gold); }
+  .row .val { flex: 0 0 38px; text-align: right; color: var(--gold); }
+  .hint a { color: #7df3ff; }
+  #brainMsg { color: var(--gold); min-height: 1.3em; margin: 8px 0 10px; }
+  #brainMsg + .hint { margin-top: 0; }
+  .hint a { text-decoration: underline; }
+  .hint { font-size: 0.76em; color: rgba(0, 229, 255, 0.6); margin-top: -4px; }
+  h3.sec { margin: 18px 0 4px; font-size: 0.85em; letter-spacing: 3px; color: var(--gold); border-bottom: 1px solid rgba(255, 190, 11, 0.4); padding-bottom: 3px; }
+
+  /* ---------- boot overlay ---------- */
+  #boot { position: fixed; inset: 0; z-index: 200; background: var(--bg); display: flex; align-items: center; justify-content: center; transition: opacity 0.6s; cursor: pointer; }
+  #boot.hide { opacity: 0; pointer-events: none; }
+  #bootLines { width: min(520px, 92vw); text-align: left; font-size: 0.9em; line-height: 1.8; }
+  #bootLines div { opacity: 0; animation: bootIn 0.25s forwards; white-space: pre; overflow: hidden; }
+  #bootLines .ok { color: var(--ok); }
+  #bootLines .warn { color: var(--gold); }
+  #bootLines .head { color: #fff; letter-spacing: 4px; font-size: 1.2em; margin-bottom: 8px; }
+  #bootSkip { position: absolute; bottom: 24px; width: 100%; text-align: center; font-size: 0.75em; color: rgba(0, 229, 255, 0.5); }
+  @keyframes bootIn { to { opacity: 1; } }
+</style>
+</head>
+<body>
+
+<div id="boot"><div id="bootLines"></div><div id="bootSkip">click anywhere to skip</div></div>
+
+<div class="corner-btns">
+  <button class="corner-btn" id="btnSettings">⚙ SETTINGS</button>
+  <button class="corner-btn" id="btnTutorial">❓ TUTORIAL</button>
+</div>
+
+<!-- Tutorial -->
+<div class="modal" id="tutorialModal" role="dialog" aria-modal="true" aria-label="Tutorial">
+  <div class="card">
+    <h2>J.A.R.V.I.S. // TUTORIAL</h2>
+
+    <div class="step"><strong>1. START</strong><br>
+      Click <b>🎤 Speak</b> once; the mic stays on until <b>🛑 Stop</b> or <i>"turn off mic"</i>.
+      Say <i>"Wake up, Jarvis"</i>, <b>clap</b>, or press <b>👏 Clap</b>. Jarvis plays <b>intro.mp3</b> softly under his greeting
+      (no file? use <b>🎵 Load MP3</b>) and asks how you feel.</div>
+
+    <div class="step"><strong>2. SEEING</strong><br>
+      Hold an object in the dashed square: <i>"What is this?"</i> &middot; <i>"What am I holding?"</i> &middot; <i>"Scan object"</i>.
+      Jarvis names it, says where it is and its main color.<br>
+      <i>"Start watch mode"</i> announces new objects as they appear; <i>"Stop watching"</i> ends it.
+      <i>"What did you see?"</i> lists recent objects. <i>"Open camera"</i> / <i>"Close camera"</i> show or hide the scanner.</div>
+
+    <div class="step"><strong>3. TOOLS</strong><br>
+      &bull; <i>"What's the weather"</i> / <i>"weather in Hanoi"</i> / <i>"weather tomorrow"</i> (set a home city in Settings)<br>
+      &bull; <i>"What is 15 percent of 240"</i> &middot; <i>"12 times 7 plus 3"</i> &middot; <i>"square root of 144"</i><br>
+      &bull; <i>"Convert 5 miles to kilometers"</i> &middot; <i>"How many ounces in 2 pounds"</i> &middot; <i>"72 Fahrenheit in Celsius"</i><br>
+      &bull; <i>"Who was Nikola Tesla"</i> &middot; <i>"What is photosynthesis"</i> (Wikipedia)<br>
+      &bull; <i>"Remember that the meeting is at 3"</i> &middot; <i>"What did I ask you to remember"</i> &middot; <i>"Clear my notes"</i><br>
+      &bull; <i>"Remind me in 20 minutes to call Mon"</i> &middot; <i>"Remind me at 3 pm to ..."</i> (rings while this page is open)<br>
+      &bull; <i>"Set a timer for 5 minutes"</i> &middot; <i>"How much time is left"</i> &middot; <i>"Cancel timer"</i></div>
+
+    <div class="step"><strong>4. EVERYTHING ELSE</strong><br>
+      <i>"What time is it"</i> &middot; <i>"What's the date"</i> &middot; <i>"Play [song]"</i> &middot; <i>"Search [topic]"</i> &middot;
+      <i>"Tell me a joke"</i> &middot; <i>"Can you repeat it again"</i> &middot; <i>"Mute"</i> (works mid-sentence) &middot; <i>"Settings"</i>.<br>
+      If you add your own AI key in <b>Settings</b> (Claude, Gemini or ChatGPT), anything Jarvis doesn't recognize is answered by it. Without a key, unknown speech is ignored quietly.</div>
+
+    <div class="step"><strong>5. TIPS</strong><br>
+      Use Chrome or Edge on a computer. The mic and camera only work when the address starts with <b>https://</b>.
+      When you speak, address him ("Jarvis, ...") for open questions; right after he answers you can keep talking for a few seconds without the name.</div>
+
+    <div class="step"><strong>6. PRIVACY</strong><br>
+      This page has no server of its own and collects nothing. Your <b>voice audio</b> is processed by your browser's speech service (Google for Chrome, Microsoft for Edge).
+      <b>Camera video</b> never leaves your device; the recognition models are downloaded to your browser. Weather and Wikipedia lookups go to Open-Meteo and Wikipedia.
+      If you add an AI key, your questions, your home city and the current time go from your browser straight to the service you picked, using your key.
+      Notes, reminders and settings stay in your browser.</div>
+
+    <div class="card-footer"><button class="btn-solid" id="btnTutorialClose">GOT IT, SIR</button></div>
+  </div>
+</div>
+
+<!-- Settings -->
+<div class="modal" id="settingsModal" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="card">
+    <h2>SETTINGS</h2>
+
+    <h3 class="sec">VOICE &amp; SOUND</h3>
+    <div class="row"><label for="setVoice">Voice</label><select id="setVoice"></select></div>
+    <div class="row"><label for="setVoiceVol">Voice volume</label><input type="range" id="setVoiceVol" min="0.2" max="1" step="0.05"><span class="val" id="valVoiceVol"></span></div>
+    <div class="row"><label for="setRate">Speech speed</label><input type="range" id="setRate" min="0.7" max="1.3" step="0.05"><span class="val" id="valRate"></span></div>
+    <div class="row"><label for="setPitch">Voice pitch</label><input type="range" id="setPitch" min="0.5" max="1.5" step="0.05"><span class="val" id="valPitch"></span></div>
+    <div class="row"><label for="setMusicVol">Intro music volume</label><input type="range" id="setMusicVol" min="0.05" max="1" step="0.05"><span class="val" id="valMusicVol"></span></div>
+    <div class="row"><label for="setSfx">Sound effects</label><select id="setSfx"><option value="yes">On</option><option value="no">Off</option></select></div>
+
+    <h3 class="sec">LISTENING</h3>
+    <div class="row"><label for="setClapMode">Clap wake-up</label>
+      <select id="setClapMode"><option value="single">Single clap</option><option value="double">Double clap (fewer false triggers)</option><option value="off">Off</option></select></div>
+    <div class="row"><label for="setClapSens">Clap sensitivity</label><input type="range" id="setClapSens" min="1" max="10" step="1"><span class="val" id="valClapSens"></span></div>
+    <div class="hint">Turn the mic on, clap, and watch the level bar. Raise sensitivity if claps are missed.</div>
+    <div class="row"><label for="setUnknown">Reply to unknown speech</label><select id="setUnknown"><option value="no">No, ignore quietly</option><option value="yes">Yes, say so</option></select></div>
+
+    <h3 class="sec">PLACE &amp; UNITS</h3>
+    <div class="row"><label for="setCity">Home city</label><input type="text" id="setCity" placeholder="e.g. Hanoi"></div>
+    <div class="row"><label for="setUnit">Temperature</label><select id="setUnit"><option value="c">Celsius</option><option value="f">Fahrenheit</option></select></div>
+
+    <h3 class="sec">VISION</h3>
+    <div class="row"><label for="setDetail">Extra object detail</label><select id="setDetail"><option value="yes">On (adds a short description)</option><option value="no">Off (name only)</option></select></div>
+
+    <h3 class="sec">BRAIN (OPTIONAL, YOUR OWN KEY)</h3>
+    <div class="row"><label for="setProvider">AI service</label><select id="setProvider"><option value="anthropic">Claude (Anthropic)</option><option value="gemini">Gemini (Google)</option><option value="openai">ChatGPT (OpenAI), experimental</option></select></div>
+    <div class="row"><label for="setKey">API key</label><input type="password" id="setKey" autocomplete="off" spellcheck="false" placeholder="paste your key here"></div>
+    <div class="row"><label for="setKeyMode">Keep the key</label><select id="setKeyMode"><option value="tab">Until I close this tab</option><option value="none">Only until I reload</option><option value="device">On this device (less safe)</option></select></div>
+    <div class="row"><label for="setModel">Model (optional)</label><input type="text" id="setModel" autocomplete="off" spellcheck="false"></div>
+    <div class="hint" id="brainMsg" role="status"></div>
+    <div class="hint">Your key goes only from this page to the service you picked. It is never sent to the site's owner or anyone else. <a id="keysLink" href="#" target="_blank" rel="noopener noreferrer">Get a key</a>.
+      Use a key with a spending limit, and revoke it when you are done. API use is billed by the provider, separately from any chat subscription.
+      ChatGPT's API often refuses calls made directly from web pages; if it fails, use Claude or Gemini.</div>
+
+    <div class="card-footer">
+      <button class="btn-solid" id="btnSettingsTest">TEST VOICE</button>
+      <button class="btn-solid" id="btnKeySave">SAVE KEY</button>
+      <button class="btn-solid" id="btnKeyForget">FORGET KEY</button>
+      <button class="btn-solid" id="btnBrainCheck">TEST BRAIN</button>
+      <button class="btn-solid" id="btnSettingsClose">CLOSE</button>
+    </div>
+  </div>
+</div>
+
+<div class="hud-core" id="hudCore">
+  <canvas id="ringViz" width="640" height="640"></canvas>
+  <div class="ring-outer"></div>
+  <div class="ring-gold"></div>
+  <div class="ring-inner"></div>
+  <div class="hud-title">J.A.R.V.I.S.</div>
+</div>
+
+<p id="reply" aria-live="polite">ONLINE // Click "🎤 Speak", then say "Wake up, Jarvis" or clap.</p>
+<div id="heard"></div>
+
+<div class="readouts">
+  <div class="ro"><small>TIME</small><b id="roTime">--:--:--</b></div>
+  <div class="ro"><small>DATE</small><b id="roDate">--</b></div>
+  <div class="ro"><small id="roWeatherLabel">WEATHER</small><b id="roWeather">set a home city</b></div>
+  <div class="ro"><small>TIMERS / REMINDERS</small><b id="roTimers">0 / 0</b></div>
+</div>
+
+<div class="chips">
+  <span class="chip" id="chipMic">MIC: OFF</span>
+  <span class="chip" id="chipCam">CAMERA: OFF</span>
+  <span class="chip" id="chipCoco">DETECTOR: LOADING</span>
+  <span class="chip" id="chipNet">CLASSIFIER: LOADING</span>
+  <span class="chip" id="chipMp3">INTRO MP3: CHECKING</span>
+  <span class="chip" id="chipBrain">BRAIN: CHECKING</span>
+</div>
+<div class="meter" title="Microphone level"><div id="meterFill"></div></div>
+
+<div class="scanner-box" id="scannerBox">
+  <div id="objectBadge">SCANNER: STANDBY</div>
+  <video id="webcam" autoplay muted playsinline></video>
+  <canvas id="hudCanvas" width="640" height="480"></canvas>
+</div>
+
+<audio id="introAudio" src="intro.mp3" preload="auto"></audio>
+<input type="file" id="mp3Picker" accept="audio/*" style="display:none">
+
+<div class="controls">
+  <input id="userInput" type="text" placeholder="Enter protocol or command..." autocomplete="off">
+  <button id="btnSend">Send</button>
+  <button id="btnSpeak">🎤 Speak</button>
+  <button id="btnStop">🛑 Stop</button>
+  <button id="btnClap">👏 Clap</button>
+  <button id="btnMp3">🎵 Load MP3</button>
+</div>
+
+<div id="timers"></div>
+
+<details class="log"><summary>NOTES</summary><ul class="list" id="noteList"></ul></details>
+<details class="log"><summary>COMMAND LOG</summary><ul class="list" id="logList"></ul></details>
+
+<script>
+/* =====================================================================
+   PURE LOGIC  (no DOM; unit-tested separately)
+   ===================================================================== */
+// ROUTER-START
+const NAME_SAFE = "(?:jarvis|javis|jervis|jarvas|travis)";
+const CALL_RE = /^(?:hey |ok |okay |hi )?(?:jarvis|javis|jervis|jarvas|travis|service|jar)$/;
+const MUTE_LIVE_RE = /\b(mute|shut up|be quiet)\b/;
+
+function norm(text) {
+  return String(text || "").toLowerCase().replace(/[\u2019']/g, "").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function stripAddress(t) {
+  let hadName = false;
+  let out = t.replace(new RegExp("^(?:hey |ok |okay |hi )?" + NAME_SAFE + "\\b\\s*"), function () { hadName = true; return ""; });
+  out = out.replace(/\s+(?:jarvis|javis|jervis)$/, function () { hadName = true; return ""; });
+  out = out.replace(/\s+(?:please|sir)$/, "").trim();
+  return { t: out, hadName: hadName };
+}
+
+// Lower-cased text that keeps digits, colons and dots (for math, units, notes, reminders).
+function rawClean(raw) {
+  let s = String(raw || "").toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim();
+  s = s.replace(new RegExp("^(?:hey |ok |okay |hi )?" + NAME_SAFE + "\\b[,!.]?\\s*"), "");
+  s = s.replace(/[,\s]+(?:please|sir|jarvis|javis|jervis)[.!?]*$/, "");
+  return s.replace(/[.!?]+$/, "").trim();
+}
+
+const NUM_WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, ninety: 90 };
+
+function parseDuration(t) {
+  if (/\bhalf an hour\b/.test(t)) return 1800;
+  const re = /(\d+(?:\.\d+)?|[a-z]+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b/g;
+  let total = 0, m, found = false;
+  while ((m = re.exec(t)) !== null) {
+    let n = parseFloat(m[1]);
+    if (isNaN(n)) n = NUM_WORDS[m[1]];
+    if (n === undefined || isNaN(n)) continue;
+    const u = m[2][0];
+    total += n * (u === "h" ? 3600 : u === "m" ? 60 : 1);
+    found = true;
+  }
+  return found ? Math.round(total) : 0;
+}
+
+function cleanSongQuery(q) {
+  return q.replace(/\b(any|some) (song|songs|music) (from|by)\b/g, "").replace(/\ba song (by|from)\b/g, "")
+    .replace(/\bon youtube( music)?\b/g, "").replace(/\s+/g, " ").trim() || "music";
+}
+
+function moodOf(t) {
+  if (/\bnot bad\b/.test(t)) return "normal";
+  if (/\b(not (good|great|well|fine|ok|okay)|bad|terrible|awful|tired|sad|sick|stressed|exhausted)\b/.test(t)) return "bad";
+  if (/\b(im doing fine|doing fine)\b/.test(t)) return "doingfine";
+  if (/\b(good|great|awesome|wonderful|excellent|happy)\b/.test(t)) return "good";
+  if (/\bfine\b/.test(t)) return "fine";
+  if (/\b(normal|ok|okay|so so|alright)\b/.test(t)) return "normal";
+  if (/^no$/.test(t)) return "no";
+  return null;
+}
+
+function fmtNum(n) {
+  if (!isFinite(n)) return String(n);
+  const v = Number(Number(n).toPrecision(8));
+  return String(Math.abs(v) < 1e-6 && v !== 0 ? v : Number(v.toPrecision(7)));
+}
+
+/* ----- safe calculator (no eval) ----- */
+function evalMath(src) {
+  const s = String(src).replace(/\s+/g, "");
+  let i = 0;
+  function num() {
+    const m = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i.exec(s.slice(i));
+    if (!m) throw new Error("syntax");
+    i += m[0].length;
+    return parseFloat(m[0]);
+  }
+  function prim() {
+    let v;
+    if (s[i] === "(") { i++; v = expr(); if (s[i] !== ")") throw new Error("syntax"); i++; }
+    else if (s.slice(i, i + 5) === "sqrt(") { i += 4; v = prim(); if (v < 0) throw new Error("sqrt"); v = Math.sqrt(v); }
+    else v = num();
+    while (s[i] === "%") { i++; v = v / 100; }
+    return v;
+  }
+  function pow() {
+    const b = prim();
+    if (s[i] === "^") { i++; return Math.pow(b, unary()); }
+    return b;
+  }
+  function unary() {
+    if (s[i] === "-") { i++; return -unary(); }
+    if (s[i] === "+") { i++; return unary(); }
+    return pow();
+  }
+  function term() {
+    let v = unary();
+    while (s[i] === "*" || s[i] === "/") {
+      const op = s[i++];
+      const r = unary();
+      if (op === "/") { if (r === 0) throw new Error("div0"); v /= r; } else v *= r;
+    }
+    return v;
+  }
+  function expr() {
+    let v = term();
+    while (s[i] === "+" || s[i] === "-") { const op = s[i++]; const r = term(); v = op === "+" ? v + r : v - r; }
+    return v;
+  }
+  const out = expr();
+  if (i !== s.length) throw new Error("syntax");
+  if (!isFinite(out)) throw new Error("range");
+  return out;
+}
+
+function mathFromWords(rl) {
+  let s = rl.replace(/(\d),(?=\d{3}\b)/g, "$1");
+  s = s.replace(/^(?:what is|what's|whats|calculate|compute|how much is|solve|work out)\s+/, "");
+  s = s.replace(/\s*=\s*\??$/, "");
+  s = s.replace(/(\d+(?:\.\d+)?)\s*(?:percent|per cent|%)\s+of\s+/g, "($1/100)*");
+  s = s.replace(/square root of\s+(\d+(?:\.\d+)?)/g, "sqrt($1)");
+  s = s.replace(/\bsquared\b/g, "^2").replace(/\bcubed\b/g, "^3");
+  s = s.replace(/\bto the power( of)?\b/g, "^");
+  s = s.replace(/\bplus\b/g, "+").replace(/\b(minus|less)\b/g, "-");
+  s = s.replace(/\b(times|multiplied by|multiply by)\b/g, "*").replace(/\b(divided by|over)\b/g, "/");
+  s = s.replace(/\bx\b/g, "*").replace(/\u00d7/g, "*").replace(/\u00f7/g, "/").trim();
+  if (!/\d/.test(s)) return null;
+  const stripped = s.replace(/sqrt/g, "");
+  if (!/^[0-9+\-*/^().%\s]+$/.test(stripped)) return null;
+  if (!/[+\-*/^%]|sqrt/.test(s)) return null;
+  return s;
+}
+
+/* ----- unit conversion ----- */
+const UNIT_CATS = {
+  length: { m: 1, km: 1000, cm: 0.01, mm: 0.001, mile: 1609.344, yard: 0.9144, foot: 0.3048, inch: 0.0254 },
+  mass: { kg: 1, g: 0.001, mg: 0.000001, tonne: 1000, lb: 0.45359237, oz: 0.028349523125, stone: 6.35029318 },
+  volume: { l: 1, ml: 0.001, gallon: 3.785411784, quart: 0.946352946, pint: 0.473176473, cup: 0.2365882365, floz: 0.0295735295625, tbsp: 0.0147867647813, tsp: 0.00492892159375 },
+  speed: { mps: 1, kph: 1 / 3.6, mph: 0.44704, knot: 0.5144444444 },
+  time: { sec: 1, min: 60, hour: 3600, day: 86400, week: 604800 },
+  temp: { c: 1, f: 1, k: 1 }
+};
+const UNIT_ALIAS = {}, UNIT_CAT = {};
+(function () {
+  Object.keys(UNIT_CATS).forEach(function (cat) { Object.keys(UNIT_CATS[cat]).forEach(function (u) { UNIT_CAT[u] = cat; }); });
+  function add(canon, list) { list.split(",").forEach(function (a) { UNIT_ALIAS[a.trim()] = canon; }); }
+  add("m", "meter,meters,metre,metres,m");
+  add("km", "kilometer,kilometers,kilometre,kilometres,km,kms");
+  add("cm", "centimeter,centimeters,centimetre,centimetres,cm");
+  add("mm", "millimeter,millimeters,millimetre,millimetres,mm");
+  add("mile", "mile,miles,mi");
+  add("yard", "yard,yards,yd,yds");
+  add("foot", "foot,feet,ft");
+  add("inch", "inch,inches");
+  add("kg", "kilogram,kilograms,kilogramme,kilogrammes,kilo,kilos,kg,kgs");
+  add("g", "gram,grams,gramme,grammes,g");
+  add("mg", "milligram,milligrams,mg");
+  add("tonne", "tonne,tonnes,metric ton,metric tons");
+  add("lb", "pound,pounds,lb,lbs");
+  add("oz", "ounce,ounces,oz");
+  add("stone", "stone,stones");
+  add("l", "liter,liters,litre,litres,l");
+  add("ml", "milliliter,milliliters,millilitre,millilitres,ml");
+  add("gallon", "gallon,gallons,gal");
+  add("quart", "quart,quarts");
+  add("pint", "pint,pints");
+  add("cup", "cup,cups");
+  add("floz", "fluid ounce,fluid ounces,fl oz,floz");
+  add("tbsp", "tablespoon,tablespoons,tbsp");
+  add("tsp", "teaspoon,teaspoons,tsp");
+  add("kph", "kilometers per hour,kilometres per hour,kilometer per hour,kilometre per hour,kph,kmh,km/h");
+  add("mph", "miles per hour,mile per hour,mph");
+  add("mps", "meters per second,metres per second,meter per second,m/s,mps");
+  add("knot", "knot,knots");
+  add("sec", "second,seconds,sec,secs");
+  add("min", "minute,minutes,min,mins");
+  add("hour", "hour,hours,hr,hrs");
+  add("day", "day,days");
+  add("week", "week,weeks");
+  add("c", "celsius,centigrade,c");
+  add("f", "fahrenheit,f");
+  add("k", "kelvin,kelvins,k");
+})();
+
+const UNIT_NAMES = {
+  m: ["meter", "meters"], km: ["kilometer", "kilometers"], cm: ["centimeter", "centimeters"], mm: ["millimeter", "millimeters"],
+  mile: ["mile", "miles"], yard: ["yard", "yards"], foot: ["foot", "feet"], inch: ["inch", "inches"],
+  kg: ["kilogram", "kilograms"], g: ["gram", "grams"], mg: ["milligram", "milligrams"], tonne: ["tonne", "tonnes"],
+  lb: ["pound", "pounds"], oz: ["ounce", "ounces"], stone: ["stone", "stone"],
+  l: ["liter", "liters"], ml: ["milliliter", "milliliters"], gallon: ["gallon", "gallons"], quart: ["quart", "quarts"],
+  pint: ["pint", "pints"], cup: ["cup", "cups"], floz: ["fluid ounce", "fluid ounces"], tbsp: ["tablespoon", "tablespoons"], tsp: ["teaspoon", "teaspoons"],
+  kph: ["kilometer per hour", "kilometers per hour"], mph: ["mile per hour", "miles per hour"], mps: ["meter per second", "meters per second"], knot: ["knot", "knots"],
+  sec: ["second", "seconds"], min: ["minute", "minutes"], hour: ["hour", "hours"], day: ["day", "days"], week: ["week", "weeks"],
+  c: ["degree Celsius", "degrees Celsius"], f: ["degree Fahrenheit", "degrees Fahrenheit"], k: ["kelvin", "kelvin"]
+};
+
+function resolveUnit(s) {
+  s = String(s || "").trim().replace(/^(?:a |an |the |some )/, "").replace(/^degrees? /, "").trim();
+  return UNIT_ALIAS[s] || null;
+}
+
+function convertUnits(v, from, to) {
+  const cf = UNIT_CAT[from], ct = UNIT_CAT[to];
+  if (!cf || cf !== ct) return { error: "category" };
+  if (cf === "temp") {
+    const c = from === "c" ? v : from === "f" ? (v - 32) * 5 / 9 : v - 273.15;
+    return { result: to === "c" ? c : to === "f" ? c * 9 / 5 + 32 : c + 273.15 };
+  }
+  return { result: v * UNIT_CATS[cf][from] / UNIT_CATS[cf][to] };
+}
+
+function unitWord(canon, n) { const w = UNIT_NAMES[canon] || [canon, canon]; return Math.abs(n) === 1 ? w[0] : w[1]; }
+
+function convertText(c) {
+  return fmtNum(c.value) + " " + unitWord(c.from, c.value) + " is " + fmtNum(c.result) + " " + unitWord(c.to, c.result) + ", sir.";
+}
+
+function parseConvert(rl) {
+  const s = rl.replace(/[?!,]/g, "").replace(/^(?:what is|what's|whats|how much is)\s+/, "").trim();
+  let m, value, fromS, toS;
+  if ((m = s.match(/^convert\s+(-?\d*\.?\d+)\s+([a-z/ ]+?)\s+(?:to|into|in)\s+([a-z/ ]+)$/))) { value = m[1]; fromS = m[2]; toS = m[3]; }
+  else if ((m = s.match(/^how many\s+([a-z/ ]+?)\s+(?:are |is )?(?:there )?in\s+(-?\d*\.?\d+)\s+([a-z/ ]+)$/))) { toS = m[1]; value = m[2]; fromS = m[3]; }
+  else if ((m = s.match(/^(-?\d*\.?\d+)\s+([a-z/ ]+?)\s+(?:to|into|in)\s+([a-z/ ]+)$/))) { value = m[1]; fromS = m[2]; toS = m[3]; }
+  else return null;
+  const from = resolveUnit(fromS), to = resolveUnit(toS), v = parseFloat(value);
+  if (from && to) {
+    const r = convertUnits(v, from, to);
+    if (r.error) return { type: "convertFail", reason: "category" };
+    return { type: "convert", value: v, from: from, to: to, result: r.result };
+  }
+  if (/\b(usd|dollars?|euros?|eur|gbp|sterling|yen|jpy|vnd|dong|baht|thb|yuan|rmb|won|rupees?)\b/.test(fromS + " " + toS)) return { type: "convertFail", reason: "currency" };
+  return null;
+}
+
+/* ----- reminders ----- */
+function merOf(s) { return s ? (s[0] === "a" ? "am" : "pm") : null; }
+
+function nextClockTime(nowMs, h, m, mer) {
+  const now = new Date(nowMs);
+  const hours = mer ? [(h % 12) + (mer === "pm" ? 12 : 0)] : (h > 12 || h === 0 ? [h % 24] : [h % 12, (h % 12) + 12]);
+  const out = [];
+  hours.forEach(function (hh) {
+    const d = new Date(now.getTime());
+    d.setHours(hh, m, 0, 0);
+    if (d.getTime() <= now.getTime()) d.setDate(d.getDate() + 1);
+    out.push(d.getTime());
+  });
+  return Math.min.apply(null, out);
+}
+
+function fmtAgo(ms) {
+  const s = Math.round(ms / 1000);
+  if (s < 10) return "just now";
+  if (s < 60) return s + " seconds ago";
+  const m = Math.round(s / 60);
+  if (m < 60) return m + (m === 1 ? " minute ago" : " minutes ago");
+  const h = Math.round(m / 60);
+  return h + (h === 1 ? " hour ago" : " hours ago");
+}
+
+function chunkText(msg) {
+  const parts = String(msg).match(/[^.!?]+[.!?]*\s*/g) || [String(msg)];
+  const chunks = [];
+  let cur = "";
+  parts.forEach(function (p) {
+    if ((cur + p).length > 170 && cur) { chunks.push(cur.trim()); cur = p; } else cur += p;
+  });
+  if (cur.trim()) chunks.push(cur.trim());
+  return chunks;
+}
+
+/* ----- weather + wikipedia parsing ----- */
+const WMO = { 0: "clear skies", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "fog", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle", 57: "freezing drizzle", 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain", 71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains", 80: "rain showers", 81: "rain showers", 82: "heavy rain showers", 85: "snow showers", 86: "heavy snow showers", 95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail" };
+
+function describeWeather(place, data, dayIndex) {
+  const cur = data.current || {}, d = data.daily || {};
+  const cond = WMO[cur.weather_code] || "unsettled";
+  const r = function (x) { return Math.round(x); };
+  const dayCond = WMO[d.weather_code && d.weather_code[dayIndex]] || cond;
+  const hi = d.temperature_2m_max && d.temperature_2m_max[dayIndex];
+  const lo = d.temperature_2m_min && d.temperature_2m_min[dayIndex];
+  const pop = d.precipitation_probability_max && d.precipitation_probability_max[dayIndex];
+  const rain = (pop !== undefined && pop !== null) ? ", with a " + r(pop) + " percent chance of rain" : "";
+  if (dayIndex >= 1) {
+    return {
+      text: "Tomorrow in " + place + ": " + dayCond + ", high of " + r(hi) + ", low of " + r(lo) + rain + ", sir.",
+      brief: r(hi) + "\u00b0 / " + r(lo) + "\u00b0 " + dayCond
+    };
+  }
+  let text = "Right now in " + place + " it is " + r(cur.temperature_2m) + " degrees and " + cond;
+  if (cur.apparent_temperature !== undefined && Math.abs(cur.apparent_temperature - cur.temperature_2m) >= 2) text += ", feeling like " + r(cur.apparent_temperature);
+  text += ". Today's high is " + r(hi) + " and the low is " + r(lo) + rain + ", sir.";
+  return { text: text, brief: r(cur.temperature_2m) + "\u00b0 " + cond };
+}
+
+function parseWiki(json) {
+  const pages = json && json.query && json.query.pages;
+  if (!pages) return null;
+  const list = Object.keys(pages).map(function (k) { return pages[k]; }).sort(function (a, b) { return (a.index || 0) - (b.index || 0); });
+  const p = list[0];
+  if (!p || !p.extract) return null;
+  let text = p.extract.replace(/\([^)]*\)/g, "").replace(/\s+/g, " ").trim();
+  if (/\bmay (also )?refer to\b/.test(text.slice(0, 160))) return { title: p.title, ambiguous: true, text: "" };
+  const sentences = text.match(/[^.!?]+[.!?]+(?:\s|$)/g) || [text];
+  let out = "";
+  for (let i = 0; i < sentences.length && i < 2; i++) {
+    if ((out + sentences[i]).length > 330 && out) break;
+    out += sentences[i];
+  }
+  return { title: p.title, text: out.trim() };
+}
+
+/* ----- vision helpers ----- */
+const ABOUT = {
+  "cell phone": "a handheld phone for calls and messages", cup: "a cup for drinks", bottle: "a container for liquids", book: "something to read",
+  mouse: "a computer pointing device", keyboard: "a computer input device", laptop: "a portable computer", remote: "a remote control",
+  scissors: "a cutting tool", clock: "a device that tells the time", tv: "a television screen", backpack: "a bag worn on the back",
+  umbrella: "protection from rain", toothbrush: "a tool for cleaning teeth", fork: "an eating utensil", knife: "a cutting utensil",
+  spoon: "an eating utensil", bowl: "a dish for food", banana: "a fruit", apple: "a fruit", orange: "a citrus fruit", sandwich: "a meal between bread",
+  cake: "a baked dessert", vase: "a container for flowers", "teddy bear": "a soft toy", chair: "a seat", couch: "a sofa for sitting", "potted plant": "a houseplant",
+  "dining table": "a table for meals", bed: "furniture for sleeping", handbag: "a bag for personal items", tie: "a neckwear accessory", suitcase: "luggage for travel",
+  "wine glass": "a glass for wine", "hair drier": "a tool for drying hair", microwave: "an oven that heats food quickly"
+};
+
+function articleFor(word) { return /^[aeiou]/i.test(word) ? "an" : "a"; }
+
+function placeWord(bbox, dims) {
+  // Raw camera x grows toward the USER'S LEFT (the preview is mirrored, so the user sees themselves correctly).
+  const cx = (bbox[0] + bbox[2] / 2) / dims.w, cy = (bbox[1] + bbox[3] / 2) / dims.h;
+  const h = cx > 0.6 ? "left" : cx < 0.4 ? "right" : "";
+  const v = cy < 0.38 ? "upper" : cy > 0.62 ? "lower" : "";
+  if (!h && !v) return "in the center";
+  if (h && v) return "to your " + v + " " + h;
+  if (h) return "to your " + h;
+  return v === "upper" ? "high in the frame" : "low in the frame";
+}
+
+function colorName(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  let h = 0, s = 0;
+  if (d > 0) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    if (mx === r) h = ((g - b) / d) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+  }
+  if (l < 0.12) return "black";
+  if (l > 0.9 && s < 0.4) return "white";
+  if (s < 0.15) return l < 0.3 ? "dark gray" : l > 0.72 ? "light gray" : "gray";
+  let name;
+  if (h < 15 || h >= 345) name = "red";
+  else if (h < 40) name = l < 0.42 ? "brown" : "orange";
+  else if (h < 70) name = l < 0.38 ? "olive" : "yellow";
+  else if (h < 165) name = "green";
+  else if (h < 188) name = "teal";
+  else if (h < 255) name = "blue";
+  else if (h < 290) name = "purple";
+  else name = "pink";
+  if (name === "brown" || name === "olive") return name;
+  if (l > 0.75) return "light " + name;
+  if (l < 0.28) return "dark " + name;
+  return name;
+}
+
+function decideObject(coco, mn, dims) {
+  coco = (coco || []).filter(function (p) { return p.class !== "person"; });
+  mn = mn || [];
+  const cx = dims.w / 2, cy = dims.h / 2, half = Math.hypot(cx, cy);
+  const ranked = coco.map(function (p) {
+    const bx = p.bbox[0] + p.bbox[2] / 2, by = p.bbox[1] + p.bbox[3] / 2;
+    const central = 1 - Math.min(1, Math.hypot(bx - cx, by - cy) / half);
+    return { cls: p.class, score: p.score, bbox: p.bbox, rank: p.score * (0.5 + 0.5 * central) };
+  }).sort(function (a, b) { return b.rank - a.rank; });
+  const top = ranked[0], net = mn[0];
+
+  if (top && top.score >= 0.6) {
+    let tail = "";
+    const extra = ranked.slice(1).filter(function (p) { return p.score >= 0.6 && p.cls !== top.cls; }).slice(0, 2);
+    if (extra.length) tail = " I also see " + extra.map(function (p) { return articleFor(p.cls) + " " + p.cls; }).join(" and ") + ".";
+    const head = "That appears to be " + articleFor(top.cls) + " " + top.cls + ", sir (" + Math.round(top.score * 100) + " percent confidence)";
+    return { head: head, tail: tail, text: head + "." + tail, label: top.cls, confidence: top.score, bbox: top.bbox, certain: true };
+  }
+  if (net && net.prob >= 0.4) {
+    const head = "That looks like " + articleFor(net.label) + " " + net.label + ", sir (" + Math.round(net.prob * 100) + " percent confidence)";
+    return { head: head, tail: "", text: head + ".", label: net.label, confidence: net.prob, bbox: null, certain: true };
+  }
+  const cands = [];
+  if (top) cands.push({ label: top.cls, p: top.score, bbox: top.bbox });
+  mn.slice(0, 2).forEach(function (n) { cands.push({ label: n.label, p: n.prob, bbox: null }); });
+  cands.sort(function (a, b) { return b.p - a.p; });
+  const uniq = [];
+  cands.forEach(function (c) { if (!uniq.some(function (u) { return u.label === c.label; })) uniq.push(c); });
+  if (uniq.length && uniq[0].p >= 0.12) {
+    let head = "I am not certain, sir. My best guess is " + articleFor(uniq[0].label) + " " + uniq[0].label + ", around " + Math.round(uniq[0].p * 100) + " percent";
+    if (uniq[1]) head += ", though it could also be " + articleFor(uniq[1].label) + " " + uniq[1].label;
+    const tail = " Try holding it closer, centered in the dashed square, with better light.";
+    return { head: head, tail: tail, text: head + "." + tail, label: uniq[0].label, confidence: uniq[0].p, bbox: uniq[0].bbox, certain: false };
+  }
+  return { head: "", tail: "", text: "I cannot make out the object, sir. Please hold it closer to the center of the camera, in good light.", label: null, confidence: 0, bbox: null, certain: false };
+}
+
+function composeDescription(res, place, color, detail) {
+  if (!res.label) return res.text;
+  let s = res.head;
+  const ex = [];
+  if (place) ex.push(place);
+  if (color) ex.push("mostly " + color);
+  if (ex.length) s += ", " + ex.join(", ");
+  s += ".";
+  if (detail && res.certain && ABOUT[res.label]) s += " That is " + ABOUT[res.label] + ".";
+  return s + (res.tail || "");
+}
+
+// Announces an object only after it was seen in two consecutive scans, then not again for 20 s.
+function makeWatchTracker() {
+  const streak = {}, present = {}, lastSeen = {}, lastAnnounce = {};
+  return {
+    update: function (dets, now) {
+      const labels = {};
+      dets.forEach(function (d) { if (d.score >= 0.6) labels[d.class] = true; });
+      const events = [];
+      Object.keys(labels).forEach(function (l) {
+        streak[l] = (streak[l] || 0) + 1;
+        lastSeen[l] = now;
+        if (streak[l] >= 2) {
+          if (!present[l] && now - (lastAnnounce[l] === undefined ? -1e9 : lastAnnounce[l]) > 20000) { events.push(l); lastAnnounce[l] = now; }
+          present[l] = true;
+        }
+      });
+      Object.keys(streak).forEach(function (l) {
+        if (!labels[l]) { streak[l] = 0; if (now - lastSeen[l] > 3000) present[l] = false; }
+      });
+      return events;
+    }
+  };
+}
+
+/* ----- the router ----- */
+function route(raw, ctx) {
+  const full = norm(raw);
+  if (!full) return { type: "empty" };
+  if (CALL_RE.test(full)) return { type: "call" };
+  const a = stripAddress(full);
+  const t = a.t;
+  if (t === "") return a.hadName ? { type: "call" } : { type: "empty" };
+  const rl = rawClean(raw);
+  let m;
+
+  if (/^(mute|quiet|silence|be quiet|shut up|stop talking)$/.test(t)) return { type: "mute" };
+  if (/^(turn off (the )?(mic|microphone)|stop listening|disable (the )?(mic|microphone)|(mic|microphone) off|go to sleep)$/.test(t)) return { type: "micOff" };
+  if (/^(can you |could you |please )*(repeat( that| it)?( again)?|say (that|it) again)( please)?$/.test(t)) return { type: "repeat" };
+
+  if (ctx.pending === "mood") { const mo = moodOf(t); if (mo) return { type: "mood", mood: mo }; }
+  if (ctx.pending === "music") {
+    if (/^(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|yes please|yes sir|sure thing)$/.test(t)) return { type: "musicYes" };
+    if (/^(no|nope|no thanks|no thank you|not now|nah|no sir)$/.test(t)) return { type: "musicNo" };
+  }
+
+  if (/^wake ?up\b/.test(t)) return { type: "wake" };
+
+  // vision
+  if (/^(what is|whats) (this|that)\b/.test(t) || /\bwhat am i holding\b/.test(t) || /^what do you see\b/.test(t) ||
+      /^what object is (this|that)\b/.test(t) || /^tell me what (this|that) is\b/.test(t) || /^describe (this|that|what you see)\b/.test(t) ||
+      /^(identify|scan|recognize|recognise)\b.*\b(this|that|object|item)\b/.test(t) || /^(identify|scan) object$/.test(t)) return { type: "identify" };
+  if (/^(open|show|start|turn on|launch)( the)? (camera|scanner|webcam)$/.test(t)) return { type: "cameraOpen" };
+  if (/^(close|hide|stop|turn off|shut)( the)? (camera|scanner|webcam)$/.test(t)) return { type: "cameraClose" };
+  if (/^(start|begin|enable|turn on|activate) (the )?(watch|watching|watch mode|monitoring)$/.test(t) || /^watch (the )?(room|camera|scene|desk|table)$/.test(t)) return { type: "watchOn" };
+  if (/^(stop|end|disable|turn off|deactivate) (the )?(watch|watching|watch mode|monitoring)$/.test(t)) return { type: "watchOff" };
+  if (/^what (did you|have you) (see|seen|notice|noticed)( (earlier|before|recently|so far))?$/.test(t)) return { type: "seenList" };
+
+  // reminders and notes
+  if (/^remind me\b/.test(rl)) {
+    if ((m = rl.match(/^remind me (?:in|after) (.+?) (?:to|that) (.+)$/))) { const s = parseDuration(m[1]); if (s > 0) return { type: "reminderIn", seconds: s, text: m[2] }; }
+    if ((m = rl.match(/^remind me (?:to|that) (.+) (?:in|after) (.+)$/))) { const s = parseDuration(m[2]); if (s > 0) return { type: "reminderIn", seconds: s, text: m[1] }; }
+    if ((m = rl.match(/^remind me (?:at|by) (\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)? (?:to|that) (.+)$/))) return { type: "reminderAt", hour: +m[1], minute: +(m[2] || 0), mer: merOf(m[3]), text: m[4] };
+    if ((m = rl.match(/^remind me (?:to|that) (.+) (?:at|by) (\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?$/))) return { type: "reminderAt", hour: +m[2], minute: +(m[3] || 0), mer: merOf(m[4]), text: m[1] };
+    return { type: "reminderAsk" };
+  }
+  if (/^(cancel|clear|delete) (all |my )?reminders?$/.test(t)) return { type: "reminderCancel" };
+  if (/^(my reminders|list (my )?reminders|what are my reminders|what reminders (do i have|have i set)|reminders?)$/.test(t)) return { type: "reminderList" };
+  if ((m = rl.match(/^(?:remember|make a note|take a note|note|write down|add a note)(?: that| to)? (.+)$/))) return { type: "noteAdd", text: m[1] };
+  if (/^(remember|make a note|take a note)$/.test(t)) return { type: "noteAsk" };
+  if (/^(clear|delete|erase|remove) (all )?(my )?notes$/.test(t)) return { type: "noteClear" };
+  if (t.split(" ").length <= 9 && /\b(my notes|read notes|what did i (ask|tell) you to remember|what have i asked you to remember|what do you remember)\b/.test(t)) return { type: "noteList" };
+
+  // timers (before the plain clock, so "timer" never means "time")
+  if (/\btimers?\b/.test(t) || /\bhow (much|long)\b.*\b(left|remaining)\b/.test(t)) {
+    if (/^(cancel|stop|clear|delete|remove)\b/.test(t)) return { type: "timerCancel" };
+    if (/\b(left|remaining|status)\b/.test(t) || /^(check|show)\b/.test(t)) return { type: "timerStatus" };
+    const secs = parseDuration(t);
+    if (secs > 0) return { type: "timerSet", seconds: secs };
+    return { type: "timerAsk" };
+  }
+
+  if (/^(whats the time|what is the time|what time is it|tell me the time|current time|the time|time)( right)?( now)?$/.test(t)) return { type: "time" };
+  if (/^(whats|what is) (the |todays )?(date|day)( today)?$|^(todays date|what day is it( today)?|date)$/.test(t)) return { type: "date" };
+
+  if (t.split(" ").length <= 13 && /\b(weather|forecast|umbrella|will it rain|is it raining|is it going to rain)\b/.test(t)) {
+    const pm = t.replace(/\b(today|now|right now|outside|tomorrow|like)\b/g, " ").match(/\b(?:in|for|at) ([a-z ]+?)\s*$/);
+    return { type: "weather", place: pm ? pm[1].trim() : "", tomorrow: /\btomorrow\b/.test(t) };
+  }
+
+  const cv = parseConvert(rl);
+  if (cv) return cv;
+  const expr = mathFromWords(rl);
+  if (expr) {
+    try { return { type: "calc", expr: expr, value: evalMath(expr) }; }
+    catch (e) { return { type: "calc", error: e.message === "div0" ? "div0" : "bad" }; }
+  }
+
+  if ((m = t.match(/^open (youtube|you tube)( music)?$/))) return { type: "openYoutube", music: !!m[2] };
+  if ((m = t.match(/^play (.+)$/))) return { type: "play", query: cleanSongQuery(m[1]) };
+  if ((m = t.match(/^(?:search|google|look up|look for)(?: for)? (.+)$/))) return { type: "search", query: m[1].trim() };
+  if (/^(search|google)$/.test(t)) return { type: "searchAsk" };
+
+  if (/^(open |show )?settings$/.test(t)) return { type: "settings" };
+  if (/^(help|tutorial|guide|show (the )?tutorial|open (the )?tutorial|what can you do)$/.test(t)) return { type: "tutorial" };
+
+  if (/^(thanks|thank you)( very much)?$/.test(t)) return { type: "thanks" };
+  if (/^(hello|hi|hey|good (morning|afternoon|evening))$/.test(t)) return { type: "hello" };
+  if (/^(how are you|how are you doing)$/.test(t)) return { type: "howAreYou" };
+  if (/^(what is your name|whats your name|who are you)$/.test(t)) return { type: "whoAreYou" };
+  if (/^(tell me a joke|joke|make me laugh|say something funny|another joke)$/.test(t)) return { type: "joke" };
+
+  if ((m = t.match(/^(?:who is|who was|who were|what is|what are|what was|what were|whats|tell me about|define|explain|wikipedia) (.+)$/))) {
+    const topic = m[1].replace(/^(?:a|an) /, "").trim();
+    if (!/^(this|that|it|your|the time|the date|today|my|me|you)\b/.test(topic) && topic.split(" ").length <= 8) return { type: "fact", topic: topic };
+  }
+
+  return { type: "unknown", text: raw };
+}
+
+function parseIntent(raw, ctx) {
+  const r = route(raw, ctx || {});
+  r.addressed = stripAddress(norm(raw)).hadName;
+  return r;
+}
+// ROUTER-END
+
+/* =====================================================================
+   APP
+   ===================================================================== */
+(function () {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const ui = {
+    reply: $("reply"), heard: $("heard"), input: $("userInput"), hud: $("hudCore"),
+    chipMic: $("chipMic"), chipCam: $("chipCam"), chipCoco: $("chipCoco"), chipNet: $("chipNet"), chipMp3: $("chipMp3"), chipBrain: $("chipBrain"),
+    meter: $("meterFill"), scanner: $("scannerBox"), video: $("webcam"), canvas: $("hudCanvas"), badge: $("objectBadge"),
+    audio: $("introAudio"), timers: $("timers"), log: $("logList"), notes: $("noteList"), ring: $("ringViz"),
+    roTime: $("roTime"), roDate: $("roDate"), roWeather: $("roWeather"), roWeatherLabel: $("roWeatherLabel"), roTimers: $("roTimers")
+  };
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- storage + settings ---------- */
+  function loadJson(key, fallback) {
+    try { const v = JSON.parse(localStorage.getItem(key)); return v === null || v === undefined ? fallback : v; } catch (e) { return fallback; }
+  }
+  function saveJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+
+  const DEFAULTS = {
+    voiceName: "", voiceVol: 1, rate: 0.95, pitch: 0.85, musicVol: 0.25, sfx: "yes",
+    clapMode: "single", clapSens: 5, replyUnknown: "no",
+    homeCity: "", unit: "c", detail: "yes", provider: "anthropic", model: "", keyMode: "tab"
+  };
+  const settings = Object.assign({}, DEFAULTS, loadJson("jarvisSettings", {}));
+  const saveSettings = () => saveJson("jarvisSettings", settings);
+
+  const state = {
+    speaking: false, ignoreUntil: 0, speechId: 0, keepListening: false, pending: null,
+    lastAnswer: "", muted: false, lastInteraction: 0
+  };
+  const speaking = () => state.speaking || Date.now() < state.ignoreUntil;
+  const activeWindow = () => Date.now() - state.lastInteraction < 12000;
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+  /* ---------- UI helpers ---------- */
+  function setChip(el, text, cls) { el.textContent = text; el.className = "chip" + (cls ? " " + cls : ""); }
+
+  function showReply(text, link) {
+    ui.reply.textContent = text;
+    if (link) {
+      ui.reply.appendChild(document.createElement("br"));
+      const a = document.createElement("a");
+      a.href = link.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = link.label;
+      ui.reply.appendChild(a);
+    }
+  }
+
+  function hudState() {
+    ui.hud.classList.toggle("speaking", state.speaking);
+    ui.hud.classList.toggle("listening", state.keepListening && !state.speaking);
+    ui.hud.classList.toggle("muted", state.muted);
+  }
+
+  function addLog(who, text, ignored) {
+    const li = document.createElement("li");
+    const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const w = document.createElement("span");
+    w.className = "who"; w.textContent = time + " " + who + ": ";
+    const body = document.createElement("span");
+    body.textContent = text;
+    if (ignored) li.className = "ignored";
+    li.appendChild(w); li.appendChild(body);
+    ui.log.insertBefore(li, ui.log.firstChild);
+    while (ui.log.children.length > 40) ui.log.removeChild(ui.log.lastChild);
+  }
+
+  /* ---------- sound effects ---------- */
+  let sfxCtx = null;
+  function getSfxCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    sfxCtx = sfxCtx || new AC();
+    if (sfxCtx.state === "suspended") sfxCtx.resume();
+    return sfxCtx;
+  }
+  function playTones(seq, type, gain) {
+    try {
+      const ctx = getSfxCtx();
+      if (!ctx) return;
+      seq.forEach(function (n) {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = type; o.frequency.value = n[0];
+        o.connect(g); g.connect(ctx.destination);
+        const t = ctx.currentTime + n[1];
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(gain, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + n[2]);
+        o.start(t); o.stop(t + n[2] + 0.03);
+      });
+    } catch (e) {}
+  }
+  function sfx(kind) {
+    if (settings.sfx !== "yes") return;
+    const S = {
+      wake: [[523, 0, 0.14], [784, 0.13, 0.18], [1047, 0.3, 0.3]],
+      listen: [[880, 0, 0.09], [1175, 0.1, 0.14]],
+      error: [[196, 0, 0.16], [147, 0.16, 0.24]]
+    };
+    if (!S[kind]) return;
+    playTones(S[kind], kind === "error" ? "square" : "sine", kind === "error" ? 0.05 : 0.12);
+    state.ignoreUntil = Math.max(state.ignoreUntil, Date.now() + 600);
+  }
+  function alarm() { playTones([[880, 0, 0.2], [880, 0.25, 0.2], [880, 0.5, 0.2]], "sine", 0.25); }
+
+  /* ---------- speech output ---------- */
+  let voices = [];
+  function loadVoices() { voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : []; fillVoiceSelect(); }
+  if (window.speechSynthesis) { loadVoices(); window.speechSynthesis.onvoiceschanged = loadVoices; }
+
+  function pickVoice() {
+    if (settings.voiceName) { const v = voices.find((x) => x.name === settings.voiceName); if (v) return v; }
+    for (const p of ["Ryan", "Thomas", "Daniel", "UK English Male", "George"]) {
+      const v = voices.find((x) => x.name.includes(p) && x.lang.toLowerCase().startsWith("en"));
+      if (v) return v;
+    }
+    return voices.find((x) => x.lang === "en-GB") || voices.find((x) => x.lang.toLowerCase().startsWith("en")) || null;
+  }
+
+  let speechWatchdog = null;
+  function finishSpeaking(id) {
+    if (id !== state.speechId) return;
+    clearTimeout(speechWatchdog);
+    state.speaking = false;
+    state.ignoreUntil = Date.now() + 700;
+    state.lastInteraction = Date.now();
+    hudState();
+    rampMusic(settings.musicVol, 600);
+    if (state.keepListening) restartRecognition();
+  }
+
+  function speak(message) {
+    state.lastInteraction = Date.now();
+    if (!window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const id = ++state.speechId;
+    state.speaking = true;
+    state.muted = false;
+    hudState();
+    rampMusic(settings.musicVol * 0.35, 250);
+
+    const chunks = chunkText(message);
+    let i = 0;
+    function next() {
+      if (id !== state.speechId) return;
+      if (i >= chunks.length) { finishSpeaking(id); return; }
+      const u = new SpeechSynthesisUtterance(chunks[i++]);
+      const v = pickVoice();
+      if (v) u.voice = v;
+      u.rate = settings.rate; u.pitch = settings.pitch; u.volume = settings.voiceVol;
+      u.onend = next;
+      u.onerror = () => finishSpeaking(id);
+      window.speechSynthesis.speak(u);
+    }
+    setTimeout(next, 40);   // Chrome can drop a speak() right after cancel()
+
+    clearTimeout(speechWatchdog);
+    speechWatchdog = setTimeout(() => finishSpeaking(id), Math.max(5000, message.length * 120) + 5000);
+  }
+
+  /* ---------- intro music ---------- */
+  let rampTimer = null;
+  function rampMusic(target, ms) {
+    clearInterval(rampTimer);
+    const a = ui.audio;
+    if (a.paused) { a.volume = clamp01(target); return; }
+    const start = a.volume, t0 = performance.now();
+    rampTimer = setInterval(() => {
+      const k = Math.min(1, (performance.now() - t0) / ms);
+      a.volume = clamp01(start + (target - start) * k);
+      if (k >= 1) clearInterval(rampTimer);
+    }, 40);
+  }
+  function stopMusic() {
+    clearInterval(rampTimer);
+    ui.audio.pause();
+    try { ui.audio.currentTime = 0; } catch (e) {}
+  }
+  function playIntro() {
+    stopMusic();
+    ui.audio.volume = clamp01(settings.musicVol * 0.35);
+    const p = ui.audio.play();
+    if (p && p.catch) p.catch(() => {
+      setChip(ui.chipMp3, "INTRO MP3: NOT FOUND", "bad");
+      ui.heard.textContent = "intro.mp3 was not found next to this page. Click 🎵 Load MP3 to pick it.";
+    });
+  }
+  ui.audio.addEventListener("canplay", () => setChip(ui.chipMp3, "INTRO MP3: READY", "ok"));
+  ui.audio.addEventListener("error", () => setChip(ui.chipMp3, "INTRO MP3: NOT FOUND", "bad"));
+  $("mp3Picker").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    ui.audio.src = URL.createObjectURL(file);
+    ui.audio.load();
+    showReply("LOADED AUDIO: " + file.name + " // Ready for 'Wake up, Jarvis'.");
+  });
+  $("btnMp3").addEventListener("click", () => $("mp3Picker").click());
+
+  /* ---------- mute / mic off ---------- */
+  function muteAll() {
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    state.speechId++;
+    clearTimeout(speechWatchdog);
+    stopMusic();
+    state.speaking = false;
+    state.ignoreUntil = Date.now() + 500;
+    state.muted = true;
+    hudState();
+    showReply("MUTED, SIR (microphone still listening).");
+    setTimeout(() => { state.muted = false; hudState(); }, 1500);
+    if (state.keepListening) restartRecognition();
+  }
+
+  function micOff() {
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    state.speechId++;
+    stopMusic();
+    state.speaking = false;
+    state.keepListening = false;
+    stopRecognition();
+    stopAudioAnalysis();
+    setChip(ui.chipMic, "MIC: OFF", "");
+    $("btnSpeak").classList.remove("active");
+    hudState();
+    showReply("AUDIO & MICROPHONE TURNED OFF, SIR.");
+  }
+
+  /* ---------- speech recognition loop ---------- */
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let activeRec = null;
+  const SILENCE_MS = 1100;
+
+  function stopRecognition() {
+    if (activeRec) { const r = activeRec; activeRec = null; try { r.abort(); } catch (e) {} }
+  }
+  function restartRecognition() {
+    if (!state.keepListening) return;
+    if (activeRec) { try { activeRec.abort(); } catch (e) {} } else startRecognition();
+  }
+
+  function startRecognition() {
+    if (!state.keepListening) return;
+    if (!SR) {
+      showReply("VOICE ERROR: this browser has no speech recognition. Please use Google Chrome or Microsoft Edge.");
+      state.keepListening = false;
+      setChip(ui.chipMic, "MIC: UNSUPPORTED", "bad");
+      return;
+    }
+    if (activeRec) return;
+    const rec = new SR();
+    activeRec = rec;
+    rec.lang = "en-US"; rec.continuous = true; rec.interimResults = true;
+    let sent = false, timer = null, lastText = "";
+
+    rec.onresult = function (event) {
+      if (sent) return;
+      let t = "";
+      for (let i = 0; i < event.results.length; i++) t += event.results[i][0].transcript;
+      t = t.trim();
+      if (!t) return;
+      if (MUTE_LIVE_RE.test(norm(t)) && (state.speaking || !ui.audio.paused)) {
+        sent = true; clearTimeout(timer);
+        try { rec.stop(); } catch (e) {}
+        muteAll();
+        return;
+      }
+      if (speaking()) return;
+      lastText = t;
+      ui.input.value = t;
+      ui.heard.textContent = "heard: " + t;
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        if (sent || speaking() || !lastText) return;
+        sent = true;
+        try { rec.stop(); } catch (e) {}
+        handle(lastText, "voice");
+      }, SILENCE_MS);
+    };
+
+    rec.onerror = function (event) {
+      clearTimeout(timer);
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        state.keepListening = false; setChip(ui.chipMic, "MIC: BLOCKED", "bad"); sfx("error");
+        showReply("MIC BLOCKED: allow the microphone for this page (click the lock icon in the address bar), then reload.");
+      } else if (event.error === "network") {
+        state.keepListening = false; setChip(ui.chipMic, "MIC: NO NETWORK", "bad");
+        showReply("VOICE NETWORK ERROR: Chrome's speech recognition needs an internet connection.");
+      } else if (event.error === "audio-capture") {
+        state.keepListening = false; setChip(ui.chipMic, "MIC: NOT FOUND", "bad");
+        showReply("No microphone was found, sir.");
+      }
+    };
+
+    rec.onend = function () {
+      clearTimeout(timer);
+      if (rec === activeRec) activeRec = null;
+      if (state.keepListening) setTimeout(() => { if (state.keepListening && !activeRec) startRecognition(); }, 250);
+      else setChip(ui.chipMic, "MIC: OFF", "");
+    };
+    try { rec.start(); } catch (e) { activeRec = null; }
+  }
+
+  function enableMic() {
+    if (state.keepListening) return;
+    state.keepListening = true;
+    setChip(ui.chipMic, "MIC: LISTENING", "on");
+    $("btnSpeak").classList.add("active");
+    showReply("MICROPHONE ON // Listening until you click Stop or say 'turn off mic'.");
+    hudState();
+    sfx("listen");
+    startRecognition();
+    startAudioAnalysis();
+  }
+
+  /* ---------- mic analysis: level meter, voice ring, clap detector ---------- */
+  const audioIn = {
+    stream: null, ctx: null, analyser: null, buf: null, freq: null, timer: null,
+    prevRms: 0, floor: 0.01, onset: null, lastClap: 0, cooldownUntil: 0
+  };
+
+  async function startAudioAnalysis() {
+    if (audioIn.timer) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    try {
+      audioIn.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioIn.ctx = new AC();
+      if (audioIn.ctx.state === "suspended") await audioIn.ctx.resume();
+      const src = audioIn.ctx.createMediaStreamSource(audioIn.stream);
+      audioIn.analyser = audioIn.ctx.createAnalyser();
+      audioIn.analyser.fftSize = 1024;
+      src.connect(audioIn.analyser);
+      audioIn.buf = new Float32Array(audioIn.analyser.fftSize);
+      audioIn.freq = new Uint8Array(audioIn.analyser.frequencyBinCount);
+      audioIn.timer = setInterval(audioTick, 20);
+    } catch (e) {
+      stopAudioAnalysis();
+      ui.heard.textContent = "Level meter and clap detection unavailable (" + (e && e.name ? e.name : "mic error") + "). Voice commands still work.";
+    }
+  }
+
+  function stopAudioAnalysis() {
+    if (audioIn.timer) { clearInterval(audioIn.timer); audioIn.timer = null; }
+    if (audioIn.stream) { audioIn.stream.getTracks().forEach((t) => t.stop()); audioIn.stream = null; }
+    if (audioIn.ctx) { try { audioIn.ctx.close(); } catch (e) {} audioIn.ctx = null; }
+    audioIn.analyser = null; audioIn.onset = null;
+    ui.meter.style.width = "0%";
+  }
+
+  function audioTick() {
+    if (!audioIn.analyser) return;
+    audioIn.analyser.getFloatTimeDomainData(audioIn.buf);
+    let peak = 0, sum = 0;
+    for (let i = 0; i < audioIn.buf.length; i++) { const v = audioIn.buf[i], a = Math.abs(v); if (a > peak) peak = a; sum += v * v; }
+    const rms = Math.sqrt(sum / audioIn.buf.length);
+    ui.meter.style.width = Math.min(100, Math.round(peak * 120)) + "%";
+    if (rms < audioIn.floor * 2) audioIn.floor = Math.max(0.003, audioIn.floor * 0.98 + rms * 0.02);
+
+    if (settings.clapMode === "off") { audioIn.prevRms = rms; return; }
+    const now = performance.now();
+    const threshold = Math.max(audioIn.floor * 8, 0.75 - settings.clapSens * 0.06);
+    if (audioIn.onset) {
+      if (now - audioIn.onset.t >= 150) {
+        const decayed = rms < audioIn.onset.peak * 0.25;   // a clap dies away fast; speech and music do not
+        audioIn.onset = null;
+        if (decayed) onClap(now);
+      }
+    } else if (peak > threshold && audioIn.prevRms < peak * 0.35 && now > audioIn.cooldownUntil) {
+      audioIn.onset = { t: now, peak: peak };
+    }
+    audioIn.prevRms = rms;
+  }
+
+  function flashHud() {
+    ui.hud.classList.add("clap-flash");
+    setTimeout(() => ui.hud.classList.remove("clap-flash"), 600);
+  }
+
+  function onClap(now) {
+    if (speaking() || !ui.audio.paused) return;
+    flashHud();
+    if (settings.clapMode === "double") {
+      const gap = now - audioIn.lastClap;
+      audioIn.lastClap = now;
+      if (gap < 120 || gap > 1200) return;
+    }
+    audioIn.lastClap = 0;
+    audioIn.cooldownUntil = now + 8000;
+    handle("wake up jarvis", "clap");
+  }
+
+  /* ---------- voice ring visualiser ---------- */
+  (function ringLoop() {
+    const c = ui.ring, ctx = c.getContext("2d"), W = c.width, H = c.height, cx = W / 2, cy = H / 2;
+    const N = 72, lv = new Array(N).fill(0);
+    function frame(ts) {
+      if (document.hidden) { requestAnimationFrame(frame); return; }
+      ctx.clearRect(0, 0, W, H);
+      const t = ts / 1000, spk = state.speaking;
+      if (!spk && audioIn.analyser) audioIn.analyser.getByteFrequencyData(audioIn.freq);
+      for (let i = 0; i < N; i++) {
+        const j = i < N / 2 ? i : N - 1 - i;
+        let target = 0.04;
+        if (spk) target = reduceMotion ? 0.3 : 0.14 + 0.34 * Math.abs(Math.sin(t * 6 + j * 0.55) * Math.sin(t * 2.7 + j * 0.23));
+        else if (audioIn.analyser) target = 0.04 + (audioIn.freq[2 + j * 2] / 255) * 0.9;
+        lv[i] += (target - lv[i]) * 0.35;
+        const ang = (i / N) * Math.PI * 2 - Math.PI / 2;
+        const r0 = 205, len = 10 + lv[i] * 90;
+        ctx.strokeStyle = spk ? "rgba(255,190,11," + (0.5 + lv[i]) + ")" : "rgba(0,229,255," + (0.3 + lv[i] * 0.9) + ")";
+        ctx.lineWidth = 5; ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+        ctx.lineTo(cx + Math.cos(ang) * (r0 + len), cy + Math.sin(ang) * (r0 + len));
+        ctx.stroke();
+      }
+      if (!reduceMotion || spk || audioIn.analyser) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  })();
+
+  /* ---------- camera + vision ---------- */
+  const models = { coco: null, net: null };
+  const cam = { running: false, stream: null, dets: [], detTimer: null, busy: false, raf: 0, starting: null };
+  const watch = { on: false, tracker: makeWatchTracker(), queue: [] };
+  const seenLog = [];   // {label, t, place, color}
+
+  function loadScript(url) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = url; s.onload = resolve;
+      s.onerror = () => reject(new Error("failed: " + url));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function loadModels() {
+    const base = "https://cdn.jsdelivr.net/npm/";
+    try {
+      await loadScript(base + "@tensorflow/tfjs@4.22.0/dist/tf.min.js");
+      await loadScript(base + "@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js");
+      await loadScript(base + "@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js");
+    } catch (e) {
+      if (!window.cocoSsd) setChip(ui.chipCoco, "DETECTOR: OFFLINE", "bad");
+      if (!window.mobilenet) setChip(ui.chipNet, "CLASSIFIER: OFFLINE", "bad");
+      if (!window.tf) return;
+    }
+    if (window.cocoSsd) window.cocoSsd.load().then((m) => { models.coco = m; setChip(ui.chipCoco, "DETECTOR: READY", "ok"); }).catch(() => setChip(ui.chipCoco, "DETECTOR: OFFLINE", "bad"));
+    if (window.mobilenet) window.mobilenet.load({ version: 2, alpha: 1.0 }).then((m) => { models.net = m; setChip(ui.chipNet, "CLASSIFIER: READY", "ok"); }).catch(() => setChip(ui.chipNet, "CLASSIFIER: OFFLINE", "bad"));
+  }
+
+  async function startCamera() {
+    if (cam.running) return;
+    if (cam.starting) return cam.starting;
+    cam.starting = (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" }, audio: false });
+        cam.stream = stream;
+        ui.video.srcObject = stream;
+        await new Promise((res) => { if (ui.video.readyState >= 1) res(); else ui.video.onloadedmetadata = () => res(); });
+        await ui.video.play();
+        const vw = ui.video.videoWidth || 640, vh = ui.video.videoHeight || 480;
+        ui.canvas.width = vw; ui.canvas.height = vh;
+        ui.scanner.style.aspectRatio = vw + " / " + vh;
+        ui.scanner.style.display = "block";
+        cam.running = true;
+        setChip(ui.chipCam, watch.on ? "CAMERA: WATCHING" : "CAMERA: ON", "on");
+        detectLoop();
+        drawLoop();
+      } catch (e) { stopCamera(); throw e; }
+      finally { cam.starting = null; }
+    })();
+    return cam.starting;
+  }
+
+  function stopCamera() {
+    cam.running = false;
+    watch.on = false;
+    watch.queue = [];
+    clearTimeout(cam.detTimer);
+    cancelAnimationFrame(cam.raf);
+    cam.dets = [];
+    if (cam.stream) { cam.stream.getTracks().forEach((t) => t.stop()); cam.stream = null; }
+    ui.video.srcObject = null;
+    ui.scanner.style.display = "none";
+    setChip(ui.chipCam, "CAMERA: OFF", "");
+  }
+
+  function dimsOfVideo() { return { w: ui.video.videoWidth || 640, h: ui.video.videoHeight || 480 }; }
+
+  function sampleColor(box) {
+    try {
+      const d = dimsOfVideo();
+      const sx = Math.max(0, box.x + box.w * 0.25), sy = Math.max(0, box.y + box.h * 0.25);
+      const sw = Math.max(4, Math.min(d.w - sx, box.w * 0.5)), sh = Math.max(4, Math.min(d.h - sy, box.h * 0.5));
+      const c = document.createElement("canvas");
+      c.width = 16; c.height = 16;
+      const x = c.getContext("2d", { willReadFrequently: true });
+      x.drawImage(ui.video, sx, sy, sw, sh, 0, 0, 16, 16);
+      const px = x.getImageData(0, 0, 16, 16).data;
+      let r = 0, g = 0, b = 0;
+      const n = px.length / 4;
+      for (let i = 0; i < px.length; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; }
+      return colorName(r / n, g / n, b / n);
+    } catch (e) { return ""; }
+  }
+
+  async function detectLoop() {
+    if (!cam.running) return;
+    if (models.coco && ui.video.readyState >= 2 && !cam.busy) {
+      cam.busy = true;
+      try {
+        const preds = await models.coco.detect(ui.video, 20, 0.4);
+        cam.dets = preds.filter((p) => p.class !== "person");
+        if (watch.on) watchTick();
+      } catch (e) {}
+      cam.busy = false;
+    }
+    flushWatchQueue();
+    cam.detTimer = setTimeout(detectLoop, 250);
+  }
+
+  function watchTick() {
+    const events = watch.tracker.update(cam.dets, Date.now());
+    if (!events.length) return;
+    const d = dimsOfVideo();
+    events.slice(0, 2).forEach((label) => {
+      const det = cam.dets.filter((x) => x.class === label).sort((a, b) => b.score - a.score)[0];
+      const place = det ? placeWord(det.bbox, d) : "";
+      const color = det ? sampleColor({ x: det.bbox[0], y: det.bbox[1], w: det.bbox[2], h: det.bbox[3] }) : "";
+      seenLog.unshift({ label: label, t: Date.now(), place: place, color: color });
+      if (seenLog.length > 30) seenLog.pop();
+      const text = "I see " + articleFor(label) + " " + label + (place ? ", " + place : "") + ", sir.";
+      if (watch.queue.length < 3) watch.queue.push(text);
+    });
+  }
+
+  // Announcements wait until Jarvis has finished speaking, then go out one at a time.
+  function flushWatchQueue() {
+    if (!watch.on || !watch.queue.length || speaking()) return;
+    const text = watch.queue.shift();
+    showReply(text); addLog("Jarvis", text); speak(text);
+  }
+
+  function cropGuide(w, h) { const side = Math.min(w, h) * 0.6; return { x: (w - side) / 2, y: (h - side) / 2, side: side }; }
+
+  function drawLoop() {
+    if (!cam.running) return;
+    const c = ui.canvas, ctx = c.getContext("2d"), W = c.width, H = c.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(0, 229, 255, 0.55)";
+    ctx.strokeRect(8, 8, W - 16, H - 16);
+    const g = cropGuide(W, H);
+    ctx.setLineDash([10, 8]);
+    ctx.strokeStyle = "rgba(255, 190, 11, 0.7)";
+    ctx.strokeRect(g.x, g.y, g.side, g.side);
+    ctx.setLineDash([]);
+    const fs = Math.max(12, Math.round(W / 38));
+    ctx.font = "bold " + fs + "px 'Courier New', monospace";
+    ctx.lineWidth = 2.5; ctx.strokeStyle = "#ffbe0b"; ctx.fillStyle = "#ffbe0b";
+    for (const d of cam.dets) {
+      const bx = W - d.bbox[0] - d.bbox[2], by = d.bbox[1], bw = d.bbox[2], bh = d.bbox[3];   // preview is mirrored
+      ctx.strokeRect(bx, by, bw, bh);
+      ctx.fillText(d.class.toUpperCase() + " " + Math.round(d.score * 100) + "%", bx + 3, Math.max(fs + 2, by - 6));
+    }
+    if (cam.dets.length) {
+      const t = cam.dets.slice().sort((a, b) => b.score - a.score)[0];
+      ui.badge.textContent = (watch.on ? "WATCHING: " : "DETECTED: ") + t.class.toUpperCase() + " (" + Math.round(t.score * 100) + "%)";
+    } else ui.badge.textContent = watch.on ? "WATCHING..." : (models.coco ? "SCANNER: READY" : "LOADING OBJECT AI...");
+    cam.raf = requestAnimationFrame(drawLoop);
+  }
+
+  async function identifyObject() {
+    await startCamera();
+    if (!models.coco && !models.net) return "My recognition models are not ready yet, sir. If this persists, please check the internet connection.";
+    if (ui.video.readyState < 2) await new Promise((r) => setTimeout(r, 600));
+    const v = ui.video, d = dimsOfVideo();
+    let coco = [];
+    if (models.coco) { try { coco = await models.coco.detect(v, 20, 0.3); } catch (e) {} }
+    let mn = [];
+    if (models.net) {
+      try {
+        const g = cropGuide(d.w, d.h);
+        const c = document.createElement("canvas");
+        c.width = 224; c.height = 224;
+        c.getContext("2d").drawImage(v, g.x, g.y, g.side, g.side, 0, 0, 224, 224);
+        const out = await models.net.classify(c, 3);
+        mn = out.map((o) => ({ label: o.className.split(",")[0].trim().toLowerCase(), prob: o.probability }));
+      } catch (e) {}
+    }
+    const res = decideObject(coco, mn, d);
+    if (!res.label) return res.text;
+    const box = res.bbox ? { x: res.bbox[0], y: res.bbox[1], w: res.bbox[2], h: res.bbox[3] } : (function () { const g = cropGuide(d.w, d.h); return { x: g.x, y: g.y, w: g.side, h: g.side }; })();
+    const place = res.bbox ? placeWord(res.bbox, d) : "in the center";
+    const color = sampleColor(box);
+    seenLog.unshift({ label: res.label, t: Date.now(), place: place, color: color });
+    if (seenLog.length > 30) seenLog.pop();
+    ui.badge.textContent = "IDENTIFIED: " + res.label.toUpperCase() + " (" + Math.round(res.confidence * 100) + "%)";
+    return composeDescription(res, place, color, settings.detail === "yes");
+  }
+
+  function seenSummary() {
+    if (!seenLog.length) return "I have not noticed any objects yet, sir.";
+    const seen = {}, items = [];
+    for (const s of seenLog) {
+      if (seen[s.label]) continue;
+      seen[s.label] = true;
+      items.push(articleFor(s.label) + " " + s.label + " " + fmtAgo(Date.now() - s.t) + (s.color ? ", " + s.color : ""));
+      if (items.length >= 5) break;
+    }
+    return "Recently I noticed " + items.join("; ") + ", sir.";
+  }
+
+  /* ---------- timers, reminders, notes ---------- */
+  const timers = [];
+  let timerSeq = 0;
+  let reminders = loadJson("jarvisReminders", []);
+  let notes = loadJson("jarvisNotes", []);
+
+  function fmtDuration(s) {
+    s = Math.max(0, Math.round(s));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60, parts = [];
+    if (h) parts.push(h + (h === 1 ? " hour" : " hours"));
+    if (m) parts.push(m + (m === 1 ? " minute" : " minutes"));
+    if (sec && !h) parts.push(sec + (sec === 1 ? " second" : " seconds"));
+    return parts.join(" and ") || "0 seconds";
+  }
+  function fmtClock(s) {
+    s = Math.max(0, Math.round(s));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60, p = (n) => String(n).padStart(2, "0");
+    return (h ? h + ":" : "") + p(m) + ":" + p(sec);
+  }
+
+  function addTimer(seconds) {
+    const t = { id: ++timerSeq, seconds: seconds, end: Date.now() + seconds * 1000 };
+    t.handle = setTimeout(() => {
+      const i = timers.indexOf(t);
+      if (i >= 0) timers.splice(i, 1);
+      renderPills();
+      alarm();
+      const msg = "Sir, your " + fmtDuration(t.seconds) + " timer has finished.";
+      showReply(msg); speak(msg); addLog("Jarvis", msg);
+    }, seconds * 1000);
+    timers.push(t);
+    renderPills();
+  }
+
+  function persistReminders() { saveJson("jarvisReminders", reminders.map((r) => ({ id: r.id, due: r.due, text: r.text }))); }
+  function scheduleReminder(r) {
+    r.handle = setTimeout(() => {
+      reminders = reminders.filter((x) => x !== r);
+      persistReminders(); renderPills();
+      alarm();
+      const msg = "Sir, a reminder: " + r.text + ".";
+      showReply(msg); speak(msg); addLog("Jarvis", msg);
+    }, Math.min(Math.max(0, r.due - Date.now()), 2147483000));
+  }
+  function addReminder(due, text) {
+    const r = { id: Date.now() + Math.random(), due: due, text: text };
+    reminders.push(r);
+    persistReminders(); scheduleReminder(r); renderPills();
+  }
+  function clearReminders() {
+    reminders.forEach((r) => clearTimeout(r.handle));
+    const n = reminders.length;
+    reminders = [];
+    persistReminders(); renderPills();
+    return n;
+  }
+
+  function renderPills() {
+    ui.timers.textContent = "";
+    timers.forEach((t) => {
+      const d = document.createElement("div");
+      d.className = "pill";
+      d.textContent = "⏱ " + fmtClock((t.end - Date.now()) / 1000);
+      ui.timers.appendChild(d);
+    });
+    reminders.slice().sort((a, b) => a.due - b.due).forEach((r) => {
+      const d = document.createElement("div");
+      d.className = "pill rem";
+      d.textContent = "🔔 " + new Date(r.due).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + " · " + r.text;
+      ui.timers.appendChild(d);
+    });
+    ui.roTimers.textContent = timers.length + " / " + reminders.length;
+  }
+  setInterval(() => { if (timers.length) renderPills(); }, 1000);
+
+  function renderNotes() {
+    ui.notes.textContent = "";
+    if (!notes.length) { const li = document.createElement("li"); li.className = "ignored"; li.textContent = "No notes yet. Say: remember that ..."; ui.notes.appendChild(li); return; }
+    notes.slice().reverse().forEach((n) => {
+      const li = document.createElement("li");
+      const w = document.createElement("span");
+      w.className = "who"; w.textContent = new Date(n.t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) + " ";
+      const b = document.createElement("span");
+      b.textContent = n.text;
+      li.appendChild(w); li.appendChild(b);
+      ui.notes.appendChild(li);
+    });
+  }
+
+  /* ---------- network tools: weather, wikipedia ---------- */
+  async function fetchJson(url, ms, opts) {
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), ms || 8000);
+    try {
+      const r = await fetch(url, Object.assign({ signal: ctl.signal }, opts || {}));
+      if (!r.ok) throw new Error("http " + r.status);
+      return await r.json();
+    } finally { clearTimeout(to); }
+  }
+
+  const geo = { cache: {}, here: null };
+  function getHere() {
+    return new Promise((resolve) => {
+      if (geo.here) return resolve(geo.here);
+      if (!navigator.geolocation) return resolve(null);
+      navigator.geolocation.getCurrentPosition(
+        (p) => { geo.here = { name: "your location", lat: p.coords.latitude, lon: p.coords.longitude }; resolve(geo.here); },
+        () => resolve(null), { timeout: 8000 });
+    });
+  }
+  async function geocode(name) {
+    const key = name.toLowerCase();
+    if (geo.cache[key]) return geo.cache[key];
+    const j = await fetchJson("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=" + encodeURIComponent(name));
+    if (!j.results || !j.results.length) return null;
+    const r = j.results[0];
+    geo.cache[key] = { name: r.name, lat: r.latitude, lon: r.longitude };
+    return geo.cache[key];
+  }
+
+  const weatherCache = {};
+  async function getWeather(place, dayIndex) {
+    let loc = null;
+    if (place) loc = await geocode(place);
+    else if (settings.homeCity) loc = await geocode(settings.homeCity);
+    else loc = await getHere();
+    if (!loc) return { error: place || settings.homeCity ? "place" : "noplace" };
+    const key = loc.lat.toFixed(2) + "," + loc.lon.toFixed(2) + settings.unit;
+    let data = weatherCache[key] && Date.now() - weatherCache[key].when < 600000 ? weatherCache[key].data : null;
+    if (!data) {
+      const url = "https://api.open-meteo.com/v1/forecast?latitude=" + loc.lat + "&longitude=" + loc.lon +
+        "&current=temperature_2m,apparent_temperature,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+        "&forecast_days=2&timezone=auto" + (settings.unit === "f" ? "&temperature_unit=fahrenheit" : "");
+      data = await fetchJson(url);
+      weatherCache[key] = { when: Date.now(), data: data };
+    }
+    return describeWeather(loc.name, data, dayIndex);
+  }
+
+  async function refreshWeatherCard() {
+    if (!settings.homeCity) { ui.roWeather.textContent = "set a home city"; ui.roWeatherLabel.textContent = "WEATHER"; return; }
+    try {
+      const w = await getWeather("", 0);
+      if (w && w.brief) { ui.roWeather.textContent = w.brief; ui.roWeatherLabel.textContent = "WEATHER // " + settings.homeCity.toUpperCase(); }
+      else ui.roWeather.textContent = "city not found";
+    } catch (e) { ui.roWeather.textContent = "offline"; }
+  }
+
+  async function wikiLookup(topic) {
+    const url = "https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=extracts&exintro=1&explaintext=1&exsentences=4&redirects=1&generator=search&gsrlimit=1&gsrsearch=" + encodeURIComponent(topic);
+    return parseWiki(await fetchJson(url));
+  }
+
+  /* ---------- optional brain: your own key, used straight from this page ---------- */
+  const BRAIN_PROVIDERS = {
+    anthropic: { label: "Claude", model: "claude-sonnet-5-5", keysUrl: "https://console.anthropic.com" },
+    gemini: { label: "Gemini", model: "gemini-4-hydrogen", fallbacks: ["gemini-3.8-flash", "gemini-flash-latest"], keysUrl: "https://aistudio.google.com/apikey" },
+    openai: { label: "ChatGPT", model: "gpt-6.2-sol", keysUrl: "https://platform.openai.com/api-keys" }
+  };
+  const BRAIN_SYSTEM = "You are J.A.R.V.I.S., a calm, witty personal assistant running inside a voice interface. " +
+    "Your replies are spoken aloud, so write plain text only: no markdown, no lists, no emoji, no asterisks. " +
+    "Keep answers to one to three short sentences unless asked for more. " +
+    "Address the user as 'sir' occasionally, not in every sentence. " +
+    "If you are unsure, say so briefly. You cannot see the camera or control the computer.";
+  const safe = (f) => { try { return f(); } catch (e) { return undefined; } };
+
+  // The key is never part of `settings` (which is saved to localStorage). It lives in memory, and,
+  // if the visitor chose so, in this tab's sessionStorage ("tab") or on the device ("device").
+  const keyStore = {
+    mem: {},
+    read(kind) { return safe(() => JSON.parse((kind === "device" ? localStorage : sessionStorage).getItem("jarvisKeys") || "{}")) || {}; },
+    write(kind, obj) { safe(() => (kind === "device" ? localStorage : sessionStorage).setItem("jarvisKeys", JSON.stringify(obj))); },
+    drop(p) { for (const k of ["tab", "device"]) { const o = this.read(k); if (p in o) { delete o[p]; this.write(k, o); } } },
+    get(p) { return this.mem[p] || this.read("tab")[p] || this.read("device")[p] || ""; },
+    set(p, key, mode) { this.drop(p); this.mem[p] = key; if (mode === "tab" || mode === "device") { const o = this.read(mode); o[p] = key; this.write(mode, o); } },
+    forget(p) { delete this.mem[p]; this.drop(p); }
+  };
+  function cleanKeyInput(raw) {
+    const k = String(raw || "").trim().replace(/^["']+|["']+$/g, "").trim();
+    return /^[\x21-\x7E]{20,300}$/.test(k) ? k : "";
+  }
+  function guessProvider(k) {
+    if (k.indexOf("sk-ant-") === 0) return "anthropic";
+    if (k.indexOf("AIza") === 0) return "gemini";
+    if (k.indexOf("sk-") === 0) return "openai";
+    return "";
+  }
+
+  const brain = { online: false, verified: false, rejected: false, lastPing: 0, history: [], calls: [] };
+  const brainProv = () => BRAIN_PROVIDERS[settings.provider] || BRAIN_PROVIDERS.anthropic;
+  function brainHasKey() { return !!keyStore.get(settings.provider); }
+  function brainStatus() {
+    const label = brainProv().label;
+    if (!brainHasKey()) { brain.online = false; setChip(ui.chipBrain, "BRAIN: NO KEY", "bad"); }
+    else if (brain.rejected) { brain.online = false; setChip(ui.chipBrain, "BRAIN: KEY REJECTED", "bad"); }
+    else { brain.online = true; setChip(ui.chipBrain, (brain.verified ? "BRAIN: ONLINE (" : "BRAIN: READY (") + label + ")", brain.verified ? "ok" : ""); }
+    return brain.online;
+  }
+  async function brainPing() { brain.lastPing = Date.now(); return brainStatus(); }
+
+  function providerRequest(provider, model, key, system, messages) {
+    if (provider === "anthropic") {
+      return { url: "https://api.anthropic.com/v1/messages",
+        headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+        body: { model: model, max_tokens: 300, system: system, messages: messages } };
+    }
+    if (provider === "openai") {
+      return { url: "https://api.openai.com/v1/chat/completions",
+        headers: { "content-type": "application/json", "authorization": "Bearer " + key },
+        body: { model: model, max_completion_tokens: 1024, messages: [{ role: "system", content: system }].concat(messages) } };
+    }
+    return { url: "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model.replace(/^models\//, "")) + ":generateContent",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: { systemInstruction: { parts: [{ text: system }] },
+        contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+        generationConfig: { maxOutputTokens: 1024 } } };
+  }
+  function providerReply(provider, data) {
+    try {
+      if (provider === "anthropic") return (data.content || []).filter((b) => b.type === "text").map((b) => b.text || "").join(" ");
+      if (provider === "openai") {
+        const c = data.choices[0].message.content;
+        return Array.isArray(c) ? c.map((p) => (p && p.text) || "").join(" ") : (c || "");
+      }
+      return data.candidates[0].content.parts.filter((p) => p && !p.thought).map((p) => p.text || "").join(" ");
+    } catch (e) { return ""; }
+  }
+  function tidyReply(text) {
+    let t = String(text || "").replace(/[*#`_]/g, "").replace(/\s+/g, " ").trim();
+    if (t.length > 700) {
+      const cut = t.slice(0, 700);
+      const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+      t = end > 120 ? cut.slice(0, end + 1) : cut.replace(/\s+$/, "") + "...";
+    }
+    return t;
+  }
+  function explainStatus(code, body, model) {
+    const low = (body || "").toLowerCase();
+    if (code === 401 || code === 403 || (code === 400 && low.indexOf("api key") >= 0 && (low.indexOf("not valid") >= 0 || low.indexOf("invalid") >= 0))) return "the API key was rejected";
+    if (code === 404) return "model '" + model + "' was not found for your account; type another model name in Settings";
+    if (code === 429) return "the provider is rate limiting this key or the quota is used up";
+    if (code >= 500) return "the provider is busy right now";
+    return "upstream error " + code;
+  }
+  function brainSystem() {
+    let s = BRAIN_SYSTEM + " Current local time: " + new Date().toString().slice(0, 80) + ".";
+    if (settings.homeCity) s += " The user's home city: " + String(settings.homeCity).slice(0, 60) + ".";
+    return s;
+  }
+  function brainError(status, detail) { const e = new Error("brain"); e.brainStatus = status; e.detail = detail; return e; }
+
+  // If the built-in default model is "not found", try the fallbacks. A model typed by the visitor is never replaced.
+  async function brainCall(messages, system) {
+    const P = brainProv();
+    const typed = String(settings.model || "").trim();
+    if (typed) return brainCallModel(messages, system, typed);
+    const tries = [P.model].concat(P.fallbacks || []);
+    let lastErr;
+    for (let i = 0; i < tries.length; i++) {
+      try {
+        const out = await brainCallModel(messages, system, tries[i]);
+        if (i > 0) P.model = tries[i];   // remember for this page visit only
+        return out;
+      } catch (e) {
+        lastErr = e;
+        if (e && e.brainStatus === 404 && i < tries.length - 1) continue;
+        throw e;
+      }
+    }
+    throw lastErr;
+  }
+  async function brainCallModel(messages, system, model) {
+    const provider = settings.provider, P = brainProv();
+    const key = keyStore.get(provider);
+    if (!key) throw brainError(401, "no API key is saved yet");
+    const now = Date.now();
+    brain.calls = brain.calls.filter((t) => now - t < 60000);
+    if (brain.calls.length >= 20) throw brainError(429, "slow down: too many requests this minute");
+    brain.calls.push(now);
+    const req = providerRequest(provider, model, key, system, messages);
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 35000);
+    let r;
+    try {
+      r = await fetch(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body), signal: ctl.signal,
+        credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+    } catch (e) {
+      const err = new Error("brain");
+      err.brainNetwork = true;
+      err.detail = ctl.signal.aborted ? P.label + " took too long to answer"
+        : "the browser could not reach " + P.label + (provider === "openai" ? ". OpenAI often blocks calls made directly from web pages, so try Claude or Gemini" : ". Check your internet connection");
+      throw err;
+    } finally { clearTimeout(to); }
+    if (!r.ok) {
+      let body = "";
+      try { body = (await r.text()).slice(0, 2000); } catch (e) {}
+      const low = body.toLowerCase();
+      if (r.status === 401 || r.status === 403 || (r.status === 400 && low.indexOf("api key") >= 0 && (low.indexOf("not valid") >= 0 || low.indexOf("invalid") >= 0))) {
+        brain.rejected = true; brain.verified = false; brainStatus();
+      }
+      throw brainError(r.status, explainStatus(r.status, body, model));
+    }
+    let data = {};
+    try { data = await r.json(); } catch (e) {}
+    brain.verified = true; brain.rejected = false; brainStatus();
+    return tidyReply(providerReply(provider, data));
+  }
+  async function brainAsk(text) {
+    brain.history.push({ role: "user", content: text.slice(0, 800) });
+    brain.history = brain.history.slice(-8);
+    while (brain.history.length && brain.history[0].role !== "user") brain.history.shift();
+    let reply;
+    try { reply = await brainCall(brain.history, brainSystem()); } catch (e) { brain.history.pop(); throw e; }
+    if (!reply) { brain.history.pop(); throw brainError(502, "empty reply"); }
+    brain.history.push({ role: "assistant", content: reply });
+    brain.history = brain.history.slice(-8);
+    return reply;
+  }
+  function brainFailure(e) {
+    sfx("error");
+    if (e && e.brainStatus) return { text: "My brain reported a problem, sir" + (e.detail ? ": " + String(e.detail).replace(/[.\s]+$/, "") : "") + "." };
+    if (e && e.brainNetwork) return { text: "My brain could not connect, sir: " + e.detail + "." };
+    return { text: "Something went wrong with my brain, sir." };
+  }
+  function brainMsg(text) { const el = $("brainMsg"); if (el) el.textContent = text; showReply(text); }
+  async function brainTest() {
+    if (!brainHasKey()) { brainMsg("Paste an API key and press SAVE KEY first, sir."); return false; }
+    brainMsg("Testing the key...");
+    try {
+      await brainCall([{ role: "user", content: "ping" }], "Reply with the single word OK.");
+      brainMsg("Brain connected: " + brainProv().label + " is answering, sir.");
+      return true;
+    } catch (e) { brainMsg(brainFailure(e).text); return false; }
+  }
+
+  /* ---------- command execution ---------- */
+  const JOKES = [
+    "Why do programmers prefer dark mode? Because light attracts bugs, sir.",
+    "I would tell you a UDP joke, sir, but you might not get it.",
+    "There are ten kinds of people, sir: those who understand binary, and those who do not.",
+    "Why did the scarecrow win an award? He was outstanding in his field, sir.",
+    "I told my computer I needed a break. It froze, sir."
+  ];
+  function ytSearch(q) { return "https://www.youtube.com/results?search_query=" + encodeURIComponent(q); }
+  function gSearch(q) { return "https://www.google.com/search?q=" + encodeURIComponent(q); }
+
+  function tryOpen(url) {
+    try { if (navigator.userActivation && navigator.userActivation.isActive) return !!window.open(url, "_blank", "noopener"); } catch (e) {}
+    return false;
+  }
+  function linkReply(text, url, label) { return { text: text, link: tryOpen(url) ? null : { url: url, label: label } }; }
+
+  const CAMERA_FAIL = "I cannot reach the camera, sir. Please allow camera access for this page.";
+  const OFFLINE_FAIL = "I cannot reach the internet service for that, sir. Please check the connection.";
+
+  async function execute(intent, raw) {
+    const keepPending = ["mood", "musicYes", "musicNo", "repeat", "call", "empty", "unknown"];
+    if (keepPending.indexOf(intent.type) === -1) state.pending = null;
+
+    switch (intent.type) {
+      case "repeat": return { text: state.lastAnswer || "I have not said anything yet to repeat, sir.", noStore: true };
+      case "call": return { text: "Yes, sir?" };
+      case "wake": sfx("wake"); playIntro(); state.pending = "mood"; return { text: "Welcome sir, system is ready to use. How are you feeling today, sir?" };
+      case "mood": {
+        const M = { good: "I hope you have a good day, sir.", doingfine: "Wonderful, sir.", fine: "I'm glad you're fine, sir.", normal: "I'm ready to help you, sir.", bad: "I'm sorry to hear that, sir. Would you like some music?", no: "Do you want some music, sir?" };
+        state.pending = (intent.mood === "bad" || intent.mood === "no") ? "music" : null;
+        return { text: M[intent.mood] };
+      }
+      case "musicYes": state.pending = null; return linkReply("Opening YouTube Music for you now, sir.", "https://music.youtube.com", "▶ Open YouTube Music");
+      case "musicNo": state.pending = null; return { text: "Very well, sir. Let me know whenever you need anything." };
+
+      case "identify":
+        showReply("SCANNING OBJECT...");
+        try { return { text: await identifyObject() }; } catch (e) { sfx("error"); return { text: CAMERA_FAIL }; }
+      case "cameraOpen":
+        try { await startCamera(); return { text: "Object scanner online, sir." }; } catch (e) { sfx("error"); return { text: CAMERA_FAIL }; }
+      case "cameraClose": stopCamera(); return { text: "Scanner deactivated and hidden, sir." };
+      case "watchOn":
+        try { await startCamera(); } catch (e) { sfx("error"); return { text: CAMERA_FAIL }; }
+        watch.tracker = makeWatchTracker(); watch.queue = []; watch.on = true;
+        setChip(ui.chipCam, "CAMERA: WATCHING", "on");
+        return { text: "Watch mode active, sir. I will tell you when something new appears." };
+      case "watchOff": watch.on = false; watch.queue = []; if (cam.running) setChip(ui.chipCam, "CAMERA: ON", "on"); return { text: "Watch mode ended, sir." };
+      case "seenList": return { text: seenSummary() };
+
+      case "timerSet": addTimer(intent.seconds); return { text: "Timer set for " + fmtDuration(intent.seconds) + ", sir." };
+      case "timerAsk": return { text: "For how long, sir? Say for example: set a timer for five minutes." };
+      case "timerCancel": {
+        const n = timers.length;
+        timers.forEach((t) => clearTimeout(t.handle)); timers.length = 0; renderPills();
+        return { text: n ? "All timers cancelled, sir." : "There are no active timers, sir." };
+      }
+      case "timerStatus": {
+        if (!timers.length) return { text: "There are no active timers, sir." };
+        const parts = timers.map((t) => fmtDuration((t.end - Date.now()) / 1000));
+        return { text: parts.length === 1 ? parts[0] + " remaining, sir." : parts.join(", and ") + " remaining on your timers, sir." };
+      }
+
+      case "reminderIn": {
+        if (intent.seconds > 7 * 86400) return { text: "I can set reminders up to seven days ahead, sir." };
+        addReminder(Date.now() + intent.seconds * 1000, intent.text);
+        return { text: "I will remind you in " + fmtDuration(intent.seconds) + " to " + intent.text + ", sir." };
+      }
+      case "reminderAt": {
+        if (intent.hour > 23 || intent.minute > 59 || (intent.mer && (intent.hour < 1 || intent.hour > 12))) return { text: "I did not catch a valid time, sir. Try: remind me at 3 pm to call Mon." };
+        const due = nextClockTime(Date.now(), intent.hour, intent.minute, intent.mer);
+        addReminder(due, intent.text);
+        return { text: "I will remind you at " + new Date(due).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + " to " + intent.text + ", sir." };
+      }
+      case "reminderAsk": return { text: "When, sir? Say for example: remind me in twenty minutes to call Mon." };
+      case "reminderList": {
+        if (!reminders.length) return { text: "You have no reminders, sir." };
+        const items = reminders.slice().sort((a, b) => a.due - b.due).map((r) => new Date(r.due).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + ", " + r.text);
+        return { text: "You have " + items.length + (items.length === 1 ? " reminder: " : " reminders: ") + items.join("; ") + ", sir." };
+      }
+      case "reminderCancel": { const n = clearReminders(); return { text: n ? "All reminders cancelled, sir." : "You have no reminders, sir." }; }
+
+      case "noteAdd":
+        notes.push({ t: Date.now(), text: intent.text }); notes = notes.slice(-50);
+        saveJson("jarvisNotes", notes); renderNotes();
+        return { text: "Noted, sir: " + intent.text + "." };
+      case "noteAsk": return { text: "What shall I remember, sir?" };
+      case "noteList": {
+        if (!notes.length) return { text: "You have no saved notes, sir." };
+        const last = notes.slice(-5);
+        return { text: "You have " + notes.length + (notes.length === 1 ? " note. " : " notes. ") + last.map((n, i) => "Note " + (notes.length - last.length + i + 1) + ": " + n.text).join(". ") + "." };
+      }
+      case "noteClear": { const n = notes.length; notes = []; saveJson("jarvisNotes", notes); renderNotes(); return { text: n ? "All notes erased, sir." : "You have no notes, sir." }; }
+
+      case "time": return { text: "The time is " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + ", sir." };
+      case "date": return { text: "Today is " + new Date().toLocaleDateString([], { weekday: "long", year: "numeric", month: "long", day: "numeric" }) + ", sir." };
+
+      case "weather": {
+        showReply("CHECKING THE WEATHER...");
+        try {
+          const w = await getWeather(intent.place, intent.tomorrow ? 1 : 0);
+          if (w.error === "place") return { text: "I could not find that place, sir." };
+          if (w.error === "noplace") return { text: "Which city, sir? Say: weather in Hanoi, or set a home city in Settings." };
+          if (!intent.place && !intent.tomorrow) ui.roWeather.textContent = w.brief;
+          return { text: w.text };
+        } catch (e) { sfx("error"); return { text: OFFLINE_FAIL }; }
+      }
+      case "convert": return { text: convertText(intent) };
+      case "convertFail": return { text: intent.reason === "currency" ? "I cannot convert currencies yet, sir, because exchange rates change constantly." : "Those two units do not match, sir." };
+      case "calc":
+        if (intent.error === "div0") return { text: "I cannot divide by zero, sir." };
+        if (intent.error) return { text: "I could not work that out, sir." };
+        return { text: "The answer is " + fmtNum(intent.value) + ", sir." };
+      case "fact": {
+        showReply("LOOKING THAT UP...");
+        try {
+          const w = await wikiLookup(intent.topic);
+          if (w && w.ambiguous) return { text: "That topic is ambiguous, sir. Please be more specific." };
+          if (w && w.text) return { text: w.text };
+        } catch (e) { /* fall through to the brain, if any */ }
+        if (brain.online) { try { return { text: await brainAsk(raw) }; } catch (e) {} }
+        return { text: "I could not find anything reliable on that, sir." };
+      }
+
+      case "openYoutube": return linkReply("Opening YouTube for you now, sir.", intent.music ? "https://music.youtube.com" : "https://www.youtube.com", "▶ Open YouTube");
+      case "play": return linkReply("Searching YouTube for " + intent.query + ", sir.", ytSearch(intent.query), "▶ Open YouTube results");
+      case "search": return linkReply("Searching Google for " + intent.query + ", sir.", gSearch(intent.query), "🔎 Open Google results");
+      case "searchAsk": return { text: "What shall I search for, sir?" };
+      case "settings": openModal("settingsModal"); return { text: "Opening settings, sir." };
+      case "tutorial": openModal("tutorialModal"); return { text: "Opening the tutorial for you now, sir." };
+      case "thanks": return { text: "You are welcome, sir." };
+      case "hello": return { text: "Hello, sir." };
+      case "howAreYou": return { text: "All systems are running normally, sir." };
+      case "whoAreYou": return { text: "I am Jarvis, your personal assistant, sir." };
+      case "joke": return { text: JOKES[Math.floor(Math.random() * JOKES.length)] };
+      case "unknown": return { text: "I heard '" + intent.text + "', but I do not recognize that command yet, sir.", unknown: true };
+      default: return null;
+    }
+  }
+
+  async function handle(raw, source) {
+    const text = String(raw || "").trim();
+    if (!text) return;
+    ui.input.value = "";
+    const who = source === "voice" ? "You (voice)" : source === "clap" ? "Clap" : "You";
+    const intent = parseIntent(text, { pending: state.pending });
+
+    if (intent.type === "mute") { addLog(who, text); muteAll(); return; }
+    if (intent.type === "micOff") { addLog(who, text); micOff(); return; }
+    if (intent.type === "empty") return;
+
+    // Voice from the room is only acted on for open questions when addressed to Jarvis or right after he spoke.
+    const gated = source === "voice" && !intent.addressed && !activeWindow();
+    const needsGate = intent.type === "fact" || intent.type === "unknown";
+    const brainUrl = brainHasKey();
+    let useBrain = false;
+    if (intent.type === "unknown" && brainUrl && !(needsGate && gated)) {
+      if (!brain.online && Date.now() - brain.lastPing > 15000) await brainPing();
+      useBrain = brain.online;
+    }
+
+    if (needsGate && gated && !(intent.type === "unknown" && settings.replyUnknown === "yes")) {
+      addLog(who, text + "  (ignored)", true);
+      ui.heard.textContent = "ignored: " + text;
+      if (state.keepListening) restartRecognition();
+      return;
+    }
+    if (intent.type === "unknown" && source === "voice" && !useBrain && settings.replyUnknown !== "yes") {
+      addLog(who, text + "  (ignored)", true);
+      ui.heard.textContent = "ignored: " + text;
+      if (state.keepListening) restartRecognition();
+      return;
+    }
+
+    addLog(who, text);
+    state.lastInteraction = Date.now();
+    let res;
+    try {
+      if (useBrain) {
+        showReply("THINKING...");
+        try { res = { text: await brainAsk(text) }; }
+        catch (e) { res = brainFailure(e); }
+      } else {
+        res = await execute(intent, text);
+      }
+    } catch (e) { sfx("error"); res = { text: "Something went wrong with that command, sir." }; }
+    if (!res || !res.text) return;
+    if (res.unknown) sfx("error");
+    if (!res.noStore) state.lastAnswer = res.text;
+    showReply(res.text, res.link);
+    addLog("Jarvis", res.text);
+    speak(res.text);
+  }
+
+  /* ---------- modals + settings UI ---------- */
+  function openModal(id) { $(id).style.display = "flex"; }
+  function closeModal(id) { $(id).style.display = "none"; }
+  $("btnTutorial").addEventListener("click", () => openModal("tutorialModal"));
+  $("btnTutorialClose").addEventListener("click", () => closeModal("tutorialModal"));
+  $("btnSettings").addEventListener("click", () => openModal("settingsModal"));
+  $("btnSettingsClose").addEventListener("click", () => closeModal("settingsModal"));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeModal("tutorialModal"); closeModal("settingsModal"); } });
+  ["tutorialModal", "settingsModal"].forEach((id) => $(id).addEventListener("click", (e) => { if (e.target === $(id)) closeModal(id); }));
+
+  function fillVoiceSelect() {
+    const sel = $("setVoice");
+    if (!sel) return;
+    sel.textContent = "";
+    const auto = document.createElement("option");
+    auto.value = ""; auto.textContent = "Automatic (British male if available)";
+    sel.appendChild(auto);
+    voices.filter((v) => v.lang.toLowerCase().startsWith("en")).forEach((v) => {
+      const o = document.createElement("option");
+      o.value = v.name; o.textContent = v.name + " (" + v.lang + ")";
+      sel.appendChild(o);
+    });
+    sel.value = settings.voiceName || "";
+  }
+
+  function bindRange(id, key, valId, fmt, onChange) {
+    const el = $(id), val = $(valId);
+    el.value = settings[key];
+    val.textContent = fmt(settings[key]);
+    el.addEventListener("input", () => { settings[key] = parseFloat(el.value); val.textContent = fmt(settings[key]); saveSettings(); if (onChange) onChange(); });
+  }
+  function bindSelect(id, key, onChange) {
+    const el = $(id);
+    el.value = settings[key];
+    el.addEventListener("change", () => { settings[key] = el.value; saveSettings(); if (onChange) onChange(); });
+  }
+  const fmt2 = (v) => String(Math.round(v * 100) / 100);
+  bindRange("setVoiceVol", "voiceVol", "valVoiceVol", fmt2);
+  bindRange("setRate", "rate", "valRate", fmt2);
+  bindRange("setPitch", "pitch", "valPitch", fmt2);
+  bindRange("setMusicVol", "musicVol", "valMusicVol", fmt2, () => { if (!ui.audio.paused) ui.audio.volume = clamp01(settings.musicVol * (state.speaking ? 0.35 : 1)); });
+  bindRange("setClapSens", "clapSens", "valClapSens", (v) => String(v));
+  bindSelect("setSfx", "sfx");
+  bindSelect("setClapMode", "clapMode");
+  bindSelect("setUnknown", "replyUnknown");
+  bindSelect("setUnit", "unit", refreshWeatherCard);
+  bindSelect("setDetail", "detail");
+  $("setVoice").addEventListener("change", (e) => { settings.voiceName = e.target.value; saveSettings(); });
+  $("setCity").value = settings.homeCity;
+  $("setCity").addEventListener("change", (e) => { settings.homeCity = e.target.value.trim(); saveSettings(); refreshWeatherCard(); });
+  function refreshBrainUi() {
+    const P = brainProv();
+    $("setProvider").value = settings.provider;
+    $("setKeyMode").value = settings.keyMode;
+    $("setModel").value = settings.model || "";
+    $("setModel").placeholder = P.model + " (default)";
+    $("setKey").placeholder = brainHasKey() ? "a key is saved for " + P.label + " (hidden)" : "paste your " + P.label + " key here";
+    const link = $("keysLink");
+    link.href = P.keysUrl;
+    link.textContent = "Get a " + P.label + " key";
+    brainStatus();
+  }
+  $("setProvider").addEventListener("change", (e) => {
+    settings.provider = e.target.value; settings.model = "";
+    brain.rejected = false; brain.verified = false; brain.history = [];
+    saveSettings(); refreshBrainUi();
+  });
+  $("setModel").addEventListener("change", (e) => { settings.model = e.target.value.trim(); brain.verified = false; saveSettings(); brainStatus(); });
+  $("setKeyMode").addEventListener("change", (e) => {
+    settings.keyMode = e.target.value; saveSettings();
+    const k = keyStore.get(settings.provider);
+    if (k) keyStore.set(settings.provider, k, settings.keyMode);
+  });
+  $("btnKeySave").addEventListener("click", async () => {
+    const key = cleanKeyInput($("setKey").value);
+    if (!key) { brainMsg("That does not look like an API key, sir. A key has no spaces and is at least 20 characters."); return; }
+    const guess = guessProvider(key);
+    if (guess && guess !== settings.provider) {
+      settings.provider = guess; settings.model = ""; saveSettings();
+    }
+    keyStore.set(settings.provider, key, settings.keyMode);
+    $("setKey").value = "";
+    brain.rejected = false; brain.verified = false; brain.history = [];
+    refreshBrainUi();
+    await brainTest();
+  });
+  $("btnKeyForget").addEventListener("click", () => {
+    keyStore.forget(settings.provider);
+    $("setKey").value = "";
+    brain.rejected = false; brain.verified = false; brain.history = [];
+    refreshBrainUi();
+    brainMsg("The " + brainProv().label + " key was forgotten, sir.");
+  });
+  $("btnBrainCheck").addEventListener("click", () => { brainTest(); });
+  refreshBrainUi();
+  $("btnSettingsTest").addEventListener("click", () => speak("All systems are running normally, sir."));
+
+  /* ---------- controls ---------- */
+  function submitInput() { const v = ui.input.value; if (v.trim()) handle(v, "typed"); }
+  $("btnSend").addEventListener("click", submitInput);
+  ui.input.addEventListener("keydown", (e) => { if (e.key === "Enter") submitInput(); });
+  $("btnSpeak").addEventListener("click", enableMic);
+  $("btnStop").addEventListener("click", micOff);
+  $("btnClap").addEventListener("click", () => { flashHud(); handle("wake up jarvis", "clap"); });
+  window.addEventListener("beforeunload", () => { stopAudioAnalysis(); stopCamera(); if (window.speechSynthesis) window.speechSynthesis.cancel(); });
+
+  /* ---------- readouts ---------- */
+  function tickClock() {
+    const d = new Date();
+    ui.roTime.textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    ui.roDate.textContent = d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  }
+  tickClock();
+  setInterval(tickClock, 1000);
+  setInterval(refreshWeatherCard, 15 * 60 * 1000);
+
+  /* ---------- boot sequence ---------- */
+  function boot() {
+    const el = $("boot"), box = $("bootLines");
+    let storageOk = true;
+    try { localStorage.setItem("jv", "1"); localStorage.removeItem("jv"); } catch (e) { storageOk = false; }
+    const lines = [
+      ["J.A.R.V.I.S.", "head"],
+      ["CORE SYSTEMS .............. ONLINE", "ok"],
+      ["SPEECH OUTPUT ............. " + (window.speechSynthesis ? "OK" : "MISSING"), window.speechSynthesis ? "ok" : "warn"],
+      ["SPEECH INPUT .............. " + (SR ? "OK" : "UNSUPPORTED - USE CHROME/EDGE"), SR ? "ok" : "warn"],
+      ["CAMERA INTERFACE .......... " + (navigator.mediaDevices ? "OK" : "MISSING"), navigator.mediaDevices ? "ok" : "warn"],
+      ["LOCAL MEMORY .............. " + (storageOk ? "OK" : "BLOCKED"), storageOk ? "ok" : "warn"],
+      ["VISION MODELS ............. LOADING IN BACKGROUND", "ok"],
+      ["WELCOME, SIR.", "head"]
+    ];
+    let i = 0, timer = null;
+    function done() { clearInterval(timer); el.classList.add("hide"); setTimeout(() => { el.style.display = "none"; }, 700); }
+    el.addEventListener("click", done);
+    if (reduceMotion) { done(); return; }
+    timer = setInterval(() => {
+      if (i >= lines.length) { setTimeout(done, 500); clearInterval(timer); return; }
+      const d = document.createElement("div");
+      d.className = lines[i][1]; d.textContent = lines[i][0];
+      box.appendChild(d);
+      i++;
+    }, 240);
+  }
+
+  /* ---------- init ---------- */
+  if (!SR) setChip(ui.chipMic, "MIC: UNSUPPORTED", "bad");
+  boot();
+  renderNotes();
+  reminders = reminders.filter((r) => r && r.text);
+  const missed = reminders.filter((r) => r.due <= Date.now());
+  reminders = reminders.filter((r) => r.due > Date.now());
+  persistReminders();
+  reminders.forEach(scheduleReminder);
+  renderPills();
+  if (missed.length) {
+    const msg = "While this page was closed, sir, you had " + missed.length + (missed.length === 1 ? " reminder: " : " reminders: ") + missed.map((r) => r.text).join("; ") + ".";
+    setTimeout(() => { showReply(msg); addLog("Jarvis", msg); }, 3200);
+  }
+  loadModels();
+  brainPing();
+  refreshWeatherCard();
+})();
+</script>
+</body>
+</html>
